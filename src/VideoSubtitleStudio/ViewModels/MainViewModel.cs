@@ -15,6 +15,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _sessionTimer;
     private RuntimePaths? _paths;
     private BatchScheduler? _scheduler;
     private string _runtimeStatus = "正在初始化内置引擎...";
@@ -57,6 +58,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _refreshTimer.Tick += (_, _) => RefreshAggregates();
         _refreshTimer.Start();
+        _sessionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _sessionTimer.Tick += (_, _) => SaveSession();
+        _sessionTimer.Start();
     }
 
     public ObservableCollection<JobItem> Jobs => _scheduler?.Jobs ?? new ObservableCollection<JobItem>();
@@ -150,6 +154,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RuntimeStatus = "内置 FFmpeg 引擎已就绪（无需安装）";
             IsEngineReady = true;
             OnPropertyChanged(nameof(Jobs));
+            RestoreSession();
             RefreshAggregates();
         }
         catch (Exception ex)
@@ -407,9 +412,55 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         GlobalLog = string.Join('\n', lines.TakeLast(60)) + "\n";
     }
 
+    private static string SessionPath => Path.Combine(AppSettings.SettingsDirectory, "session.json");
+
+    private void RestoreSession()
+    {
+        if (!File.Exists(SessionPath)) return;
+        try
+        {
+            var entries = JobListSerializer.ImportManifest(SessionPath);
+            var added = entries.Count > 0 ? _scheduler?.EnqueueManifest(entries) ?? 0 : 0;
+            if (added > 0)
+            {
+                StatusMessage = $"已自动恢复上次未完成的 {added} 个任务（可点击「开始全部」继续）";
+                AppendGlobalLog(StatusMessage);
+            }
+        }
+        catch
+        {
+            // 会话文件损坏时忽略，不影响正常启动
+        }
+        finally
+        {
+            try { File.Delete(SessionPath); } catch { }
+        }
+    }
+
+    private void SaveSession()
+    {
+        if (!IsEngineReady || _scheduler is null) return;
+        try
+        {
+            var pending = Jobs.Where(j => !j.IsFinished || j.IsFailed).ToList();
+            if (pending.Count == 0)
+            {
+                if (File.Exists(SessionPath)) File.Delete(SessionPath);
+                return;
+            }
+            JobListSerializer.ExportManifest(pending, SessionPath);
+        }
+        catch
+        {
+            // 持久化失败不影响主流程
+        }
+    }
+
     public void Dispose()
     {
         _refreshTimer.Stop();
+        _sessionTimer.Stop();
+        SaveSession();
         _scheduler?.Dispose();
     }
 }
