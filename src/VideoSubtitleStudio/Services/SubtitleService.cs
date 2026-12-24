@@ -21,6 +21,17 @@ public static class SubtitleFilterBuilder
         SubtitlePlan? plan, string inputFileName, string? scaleFilter)
     {
         var vFilters = new List<string>();
+
+        if (plan is { Mode: SubtitleMode.EmbeddedBurn, IsBitmap: true })
+        {
+            // 位图字幕（PGS/DVD）自带画布尺寸与坐标，必须先在原始分辨率上 overlay 再统一缩放。
+            // 若先缩放画面，字幕位图仍是原尺寸，会出现字幕偏大、错位或被裁切。
+            var chain = new List<string> { $"[0:v][0:s:{plan.EmbeddedTrackIndex}]overlay" };
+            if (!string.IsNullOrWhiteSpace(scaleFilter)) chain.Add(scaleFilter);
+            chain.Add("format=yuv420p");
+            return (null, string.Join(",", chain) + "[v]", "[v]");
+        }
+
         if (!string.IsNullOrWhiteSpace(scaleFilter)) vFilters.Add(scaleFilter);
 
         if (plan is { Mode: SubtitleMode.ExternalBurn } && !string.IsNullOrWhiteSpace(plan.ExternalInputPath))
@@ -32,12 +43,6 @@ public static class SubtitleFilterBuilder
         else if (plan is { Mode: SubtitleMode.EmbeddedBurn, IsBitmap: false })
         {
             vFilters.Add($"subtitles=filename='{inputFileName}':si={plan.EmbeddedTrackIndex}:force_style='{plan.ForceStyle}'");
-        }
-
-        if (plan is { Mode: SubtitleMode.EmbeddedBurn, IsBitmap: true })
-        {
-            var head = vFilters.Count > 0 ? $"[{string.Join(",", vFilters)}][v0]" : "[0:v]";
-            return (null, $"{head}[0:s:{plan.EmbeddedTrackIndex}]overlay,format=yuv420p[v]", "[v]");
         }
 
         return (vFilters.Count > 0 ? string.Join(",", vFilters) : null, null, null);

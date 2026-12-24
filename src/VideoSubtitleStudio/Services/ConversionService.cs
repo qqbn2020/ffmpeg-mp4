@@ -111,8 +111,13 @@ public static class ConversionService
         var candidates = GetEncoderCandidates(settings);
         var chosen = encoderOverride ?? candidates[0];
 
+        var (vf, filterComplex, videoMap) = SubtitleFilterBuilder.Build(
+            plan, workspace?.InputFileName ?? Path.GetFileName(job.FilePath), scale);
+
+        // 走 filter_complex 时只能映射滤镜输出 [v]：若同时映射 0:v:0，输出会多出一条未烧录字幕的原始视频轨，
+        // 播放器默认显示第一条，用户会以为字幕没压上。
         args.Add("-map");
-        args.Add("0:v:0");
+        args.Add(string.IsNullOrEmpty(filterComplex) ? "0:v:0" : videoMap!);
         args.Add("-map");
         args.Add("0:a?");
 
@@ -137,12 +142,9 @@ public static class ConversionService
             args.Add("-qp"); args.Add(crf.ToString());
         }
 
-        var (vf, filterComplex, videoMap) = SubtitleFilterBuilder.Build(
-            plan, workspace?.InputFileName ?? Path.GetFileName(job.FilePath), scale);
         if (!string.IsNullOrEmpty(filterComplex))
         {
             args.Add("-filter_complex"); args.Add(filterComplex);
-            args.Add("-map"); args.Add(videoMap!);
         }
         else if (!string.IsNullOrEmpty(vf))
         {

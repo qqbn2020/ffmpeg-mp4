@@ -1,0 +1,58 @@
+# 视频字幕批量工作台
+
+Windows 单文件 exe 的视频批量转换 + 字幕处理后压制 + AI 字幕翻译工具。运行时不依赖任何外部安装（FFmpeg / ffprobe 内嵌）。
+
+## 功能
+
+- **批量转换**：批量导入文件/文件夹，1~4 路并发，失败隔离、单项重试、暂停/取消，队列自动持久化与启动恢复。
+- **编码与画质**：MP4/MKV（H.264 / H.265）、无损重封装（Remux）、高/均衡/紧凑三档质量、1080p/720p/480p 缩放；NVENC / AMF 硬件编码，不可用时自动回退软件编码。
+- **字幕**：五种方案——仅提取内嵌字幕、内嵌字幕直压、外挂字幕硬压、外挂字幕软封装、无字幕；文本字幕（SRT/VTT/ASS/SSA，自动识别 UTF-8/GB18030/BIG5/Shift_JIS）与位图字幕（PGS/DVD，走 overlay 直压）；字体/字号/颜色/描边/阴影/位置/边距，抽帧预览。
+- **AI 翻译**：Ollama `/api/chat` 与 OpenAI 兼容 `/chat/completions` 双协议，分批 + JSON 结构化输出、按 id 回填时间码零漂移、SQLite 增量缓存与断点续翻、双语字幕、术语表，译文可人工校对后重新压制。
+- **交付物**：任务清单 JSON 导入/导出、CSV 汇总报告、内置预览播放器、运行日志。
+
+## 构建
+
+需要 .NET 8 SDK。
+
+```powershell
+# 1. 准备内嵌引擎资源（仅在更换 FFmpeg 版本时需要重新生成）
+pwsh -File tools/pack-engine.ps1
+
+# 2. 发布单文件 exe（输出 publish\VideoSubtitleStudio.exe）
+& C:\dev\dotnet\dotnet.exe publish src\VideoSubtitleStudio\VideoSubtitleStudio.csproj `
+    -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
+```
+
+首次运行会把内嵌引擎释放到 `%LOCALAPPDATA%\VideoSubtitleStudio\runtime\engine-<资源哈希前 12 位>\`，
+约 20 秒；目录名与资源内容绑定，换引擎后自动失效重建，不会误用旧版本。
+
+## 自检
+
+```powershell
+publish\VideoSubtitleStudio.exe --selftest      # 引擎释放 / 探测 / 批量转换 / 坏文件隔离
+publish\VideoSubtitleStudio.exe --selftest2     # 字幕解析 / 提取 / 直压 / 软封装 / 预览帧
+publish\VideoSubtitleStudio.exe --selftest3     # 配置加密 / 双协议连通 / 分批翻译 / 缓存 / 流水线
+publish\VideoSubtitleStudio.exe --selftest4     # 清单往返 / 调度恢复 / CSV / 预览窗口
+publish\VideoSubtitleStudio.exe --selftest5     # 硬件回退 / 真实 PGS 位图轨（含 1080p→720p）
+publish\VideoSubtitleStudio.exe --uicheck       # 各窗口渲染
+publish\VideoSubtitleStudio.exe --startupcheck  # 主窗口启动
+publish\VideoSubtitleStudio.exe --e2etest       # 真实 Ollama 模型端到端（需本机 11434 可用）
+```
+
+结果写入 `%TEMP%\vss-*-result.txt`，退出码 0 表示通过。
+
+## 目录结构
+
+```
+src/VideoSubtitleStudio/
+  Models/      数据模型（设置、任务、字幕、翻译）
+  Services/    探测、FFmpeg 执行、转换、字幕、翻译、调度、持久化、内嵌引擎
+  ViewModels/  MVVM 视图模型与命令
+  *.xaml       主看板 / 字幕设置 / 翻译设置 / 校对 / 预览 / 关于 / 日志
+  Resources/   engine.bin.xz（内嵌引擎）、GPL-3.0.txt
+tools/pack-engine.ps1   生成内嵌引擎资源
+```
+
+## 许可
+
+内嵌的 FFmpeg 为 GPL v3 构建（含 libx264/libx265），分发时需遵守 GPL。程序内「关于」页提供许可证全文、源码获取地址与合规声明。

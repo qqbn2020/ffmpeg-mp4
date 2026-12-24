@@ -1,0 +1,3 @@
+*.bin.xz -text
+*.exe -text
+*.gz -text

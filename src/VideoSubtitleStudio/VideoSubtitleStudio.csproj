@@ -10,7 +10,7 @@
     <AssemblyName>VideoSubtitleStudio</AssemblyName>
     <RootNamespace>VideoSubtitleStudio</RootNamespace>
     <ApplicationTitle>视频字幕批量工作台</ApplicationTitle>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Company>VideoSubtitleStudio</Company>
     <Product>视频字幕批量工作台</Product>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -23,13 +23,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Resources\ffmpeg.exe.gz" LogicalName="Embedded.ffmpeg.exe.gz" />
-    <EmbeddedResource Include="Resources\ffprobe.exe.gz" LogicalName="Embedded.ffprobe.exe.gz" />
+    <!-- ffmpeg.exe + ffprobe.exe 合并后用 LZMA2(64MB 字典) 压缩，比两份独立 gzip 省约 26MB -->
+    <EmbeddedResource Include="Resources\engine.bin.xz" LogicalName="Embedded.engine.bin.xz" />
     <EmbeddedResource Include="Resources\GPL-3.0.txt" LogicalName="Embedded.GPL-3.0.txt" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.0" />
+    <PackageReference Include="SharpCompress" Version="0.36.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
   </ItemGroup>

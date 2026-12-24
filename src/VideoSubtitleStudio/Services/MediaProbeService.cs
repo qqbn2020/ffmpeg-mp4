@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using VideoSubtitleStudio.Models;
 
 namespace VideoSubtitleStudio.Services;
@@ -115,11 +116,45 @@ public sealed class MediaProbeService
     {
         var text = raw.Trim();
         if (string.IsNullOrWhiteSpace(text)) return fallback;
+
+        // 先把最常见的英文原句翻译成用户能看懂的提示，其余再退回原始错误行
+        var friendly = TranslateKnownError(text);
+        if (friendly is not null) return friendly;
+
         var last = text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .TakeLast(3)
             .Select(x => x.Trim())
             .Where(x => !x.StartsWith("In file", StringComparison.OrdinalIgnoreCase))
             .LastOrDefault();
         return string.IsNullOrWhiteSpace(last) ? fallback : last;
+    }
+
+    private static string? TranslateKnownError(string text)
+    {
+        // 硬件编码不可用（NVIDIA / AMD）——显卡、驱动或编码器不支持
+        if (Regex.IsMatch(text,
+                @"Cannot load nvcuda|Cannot load nvEncodeAPI|OpenEncodeSessionEx failed|No capable devices found|" +
+                @"InitializeEncoder failed|nvenc.*(not (available|supported|found))|" +
+                @"CreateComponent\(AMFVideoEncoder|amf.*(not (available|supported|found)|failed to (create|initialize))",
+                RegexOptions.IgnoreCase))
+            return "当前显卡或驱动不支持所选硬件编码（NVENC / AMF），请改用软件编码（libx264 / libx265），" +
+                   "或在设置中开启「硬件编码不可用时自动回退」";
+
+        // 编码器完全没输出：通常是编码器初始化失败或滤镜链没有帧
+        if (Regex.IsMatch(text, @"Nothing was written into output file", RegexOptions.IgnoreCase))
+            return "编码没有产出任何画面数据，通常是硬件编码器不可用或滤镜链无输出；请改用软件编码后重试";
+
+        // 磁盘空间 / 权限
+        if (Regex.IsMatch(text, @"No space left on device", RegexOptions.IgnoreCase))
+            return "磁盘空间不足，请清理输出目录后重试";
+        if (Regex.IsMatch(text, @"Permission denied|Access is denied", RegexOptions.IgnoreCase))
+            return "没有写入权限，请检查输出目录是否可写或文件是否被其他程序占用";
+
+        // 输入文件
+        if (Regex.IsMatch(text, @"Invalid data found when processing input|moov atom not found",
+                RegexOptions.IgnoreCase))
+            return "视频文件损坏或格式不受支持（可能未完整下载）";
+
+        return null;
     }
 }
