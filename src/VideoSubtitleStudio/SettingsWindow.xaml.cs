@@ -10,10 +10,27 @@ public partial class SettingsWindow : Window
 {
     public AppSettings Result { get; private set; }
 
-    public SettingsWindow(AppSettings initial)
+    /// <summary>用户在「单任务」模式下选择恢复为全局设置</summary>
+    public bool UseGlobalRequested { get; private set; }
+
+    /// <summary>单任务模式下勾选了「同时应用到所有未开始的任务」</summary>
+    public bool ApplyToAll { get; private set; }
+
+    private readonly bool _jobMode;
+
+    public SettingsWindow(AppSettings initial, string? title = null, bool jobMode = false)
     {
         InitializeComponent();
         Result = initial;
+        _jobMode = jobMode;
+        if (!string.IsNullOrWhiteSpace(title)) Title = title;
+        if (jobMode)
+        {
+            HeaderText.Text = "单任务转换设置";
+            JobModeHint.Visibility = Visibility.Visible;
+            UseGlobalButton.Visibility = Visibility.Visible;
+            ApplyToAllCheck.Visibility = Visibility.Visible;
+        }
         FormatCombo.ItemsSource = new[]
         {
             "MP4 · H.264 + AAC", "MP4 · H.265 + AAC", "MKV · H.264 + AAC",
@@ -115,6 +132,14 @@ public partial class SettingsWindow : Window
         Close();
     }
 
+    private void UseGlobal_Click(object sender, RoutedEventArgs e)
+    {
+        UseGlobalRequested = true;
+        ApplyToAll = ApplyToAllCheck.IsChecked == true;
+        DialogResult = true;
+        Close();
+    }
+
     private void Ok_Click(object sender, RoutedEventArgs e)
     {
         Result.OutputFormat = (OutputFormat)FormatCombo.SelectedIndex;
@@ -144,6 +169,7 @@ public partial class SettingsWindow : Window
         Result.RevealEachOutput = RevealEachOutputCheck.IsChecked == true;
         Result.WebhookEnabled = WebhookCheck.IsChecked == true;
         Result.WebhookUrl = WebhookBox.Text.Trim();
+        ApplyToAll = ApplyToAllCheck.IsChecked == true;
         DialogResult = true;
         Close();
     }

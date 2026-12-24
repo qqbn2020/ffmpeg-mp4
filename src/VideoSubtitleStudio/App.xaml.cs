@@ -87,6 +87,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args.Any(a => string.Equals(a, "--selftest9", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = FeatureTestRunnerD.RunAsync();
+            return;
+        }
+
         if (e.Args.Any(a => string.Equals(a, "--uicheck", StringComparison.OrdinalIgnoreCase)))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;

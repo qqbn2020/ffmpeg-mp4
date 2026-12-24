@@ -169,7 +169,60 @@ public sealed class JobItem : INotifyPropertyChanged
     }
 
     public StringBuilder Log { get; } = new();
-    public AppSettings? SettingsOverride { get; set; }
+    private AppSettings? _settingsOverride;
+    public AppSettings? SettingsOverride
+    {
+        get => _settingsOverride;
+        set
+        {
+            _settingsOverride = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasOwnSettings));
+            OnPropertyChanged(nameof(SettingsSummary));
+        }
+    }
+
+    /// <summary>该任务是否有独立的转换设置（否则跟随全局）</summary>
+    public bool HasOwnSettings => _settingsOverride is not null;
+
+    /// <summary>任务卡片上的转换设置摘要</summary>
+    public string SettingsSummary
+    {
+        get
+        {
+            var s = _settingsOverride;
+            if (s is null) return "转换：跟随全局";
+            var format = s.OutputFormat switch
+            {
+                OutputFormat.Mp4H264 => "MP4/H.264",
+                OutputFormat.Mp4H265 => "MP4/H.265",
+                OutputFormat.MkvH264 => "MKV/H.264",
+                OutputFormat.MkvH265 => "MKV/H.265",
+                _ => "重封装"
+            };
+            var quality = s.QualityMode == QualityMode.TargetSize
+                ? $"{s.TargetSizeMb}MB"
+                : s.Quality switch
+                {
+                    QualityPreset.High => "CRF20",
+                    QualityPreset.Compact => "CRF26",
+                    _ => "CRF23"
+                };
+            var resolution = s.Resolution switch
+            {
+                ResolutionMode.P1080 => "1080p",
+                ResolutionMode.P720 => "720p",
+                ResolutionMode.P480 => "480p",
+                _ => "原分辨率"
+            };
+            var audio = s.AudioMode == AudioMode.Copy ? "音轨复制" : $"AAC {s.AudioBitrateKbps}k";
+            var lang = string.IsNullOrWhiteSpace(s.AudioLanguages) ? "" : $" · {s.AudioLanguages}";
+            var trim = s.TrimStartSeconds > 0 || s.TrimEndSeconds > 0
+                ? $" · 裁剪 {s.TrimStartSeconds:0.#}s-{(s.TrimEndSeconds > 0 ? s.TrimEndSeconds.ToString("0.#") : "尾")}"
+                : "";
+            return $"转换：{format} · {quality} · {resolution} · {audio}{lang}{trim}";
+        }
+    }
     private SubtitleOptions? _subtitleOverride;
     public SubtitleOptions? SubtitleOverride
     {

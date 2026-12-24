@@ -14,6 +14,7 @@ Windows 单文件 exe 的视频批量转换 + 字幕处理后压制 + AI 字幕�
 - **字幕校对增强**：字幕时间轴整体偏移（正数延后/负数提前，外挂字幕、翻译源与预览统一生效）；译文按每行字数自动断行（中英混排按视觉宽度计，标点/空格优先断点）、每行行数上限、语速上限（字/秒）超限告警。
 - **翻译鲁棒性**：主引擎连接/认证失败时自动按顺序回退到其它已启用引擎（已成功条目落缓存，回退不重复计费）；缓存支持 TTL（保留天数）+ LRU（最大条数）自动清理与 VACUUM 收缩。
 - **命令行（headless）**：`--convert` 支持目录递归、格式/preset/目标体积/缩放/裁剪/音轨语言/字幕偏移/翻译等全套参数，可输出 CSV 报告与 webhook 通知，适合脚本与定时任务。
+- **单任务独立设置**：每个已加入的视频都能单独设置——「转换设置」改格式/画质/目标体积/preset/分辨率/音轨与语言/元数据/裁剪，「字幕/翻译」改字幕方案、样式、时间轴偏移与翻译覆盖；卡片芯片显示各自摘要，可一键「跟随全局设置」还原，也可把当前设置同时应用到所有未开始的任务。
 - **完成后动作**：批量结束后桌面提示、打开输出目录、单任务成功后定位输出文件、POST JSON webhook。
 - **交付物**：任务清单 JSON 导入/导出、CSV 汇总报告、内置预览播放器、运行日志。
 
@@ -60,6 +61,7 @@ publish\VideoSubtitleStudio.exe --selftest5     # 硬件回退 / 真实 PGS 位�
 publish\VideoSubtitleStudio.exe --selftest6     # 音轨语言过滤/复制 / 元数据章节 / preset / 裁剪 / 目标体积两遍编码
 publish\VideoSubtitleStudio.exe --selftest7     # 字幕偏移 / 译文断行与语速 / 引擎回退 / 缓存 TTL-LRU
 publish\VideoSubtitleStudio.exe --selftest8     # CLI 转换与参数校验 / webhook 与批量完成动作
+publish\VideoSubtitleStudio.exe --selftest9     # 单任务独立设置（同批次各自格式/分辨率/裁剪互不影响）
 publish\VideoSubtitleStudio.exe --uicheck       # 各窗口渲染
 publish\VideoSubtitleStudio.exe --startupcheck  # 主窗口启动
 publish\VideoSubtitleStudio.exe --e2etest       # 真实 Ollama 模型端到端（需本机 11434 可用）

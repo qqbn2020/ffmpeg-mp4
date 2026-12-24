@@ -33,6 +33,10 @@
                         <Border Style="{StaticResource Chip}"><TextBlock Text="{Binding DurationText}" Style="{StaticResource ChipText}"/></Border>
                         <Border Style="{StaticResource Chip}"><TextBlock Text="{Binding FileSizeText}" Style="{StaticResource ChipText}"/></Border>
                         <Border Style="{StaticResource Chip}"><TextBlock Text="{Binding SubtitleSummary}" Style="{StaticResource ChipText}"/></Border>
+                        <Border Style="{StaticResource Chip}"><TextBlock Text="{Binding AudioSummary}" Style="{StaticResource ChipText}"/></Border>
+                        <Border Style="{StaticResource Chip}">
+                            <TextBlock Text="{Binding SettingsSummary}" Style="{StaticResource ChipText}"/>
+                        </Border>
                         <Border Style="{StaticResource Chip}" Background="{StaticResource AccentBg}">
                             <TextBlock Text="{Binding SubtitleLabel}" FontSize="11" Foreground="{StaticResource Accent}"/>
                         </Border>
@@ -54,6 +58,10 @@
                         <Button Content="预览" Style="{StaticResource FlatButton}" Padding="8,3" FontSize="11"
                                 ToolTip="播放源视频或已生成的输出文件"
                                 Command="{Binding DataContext.PreviewJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                CommandParameter="{Binding}"/>
+                        <Button Content="转换设置" Style="{StaticResource FlatButton}" Padding="8,3" FontSize="11" Margin="6,0,0,0"
+                                ToolTip="为此任务单独设置输出格式、画质、分辨率、音轨、裁剪等转换参数"
+                                Command="{Binding DataContext.EditJobSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                 CommandParameter="{Binding}"/>
                         <Button Content="字幕/翻译" Style="{StaticResource FlatButton}" Padding="8,3" FontSize="11" Margin="6,0,0,0"
                                 ToolTip="为此任务单独设置字幕来源、压制方式、样式与翻译覆盖"

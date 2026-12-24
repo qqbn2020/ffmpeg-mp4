@@ -254,7 +254,9 @@ public sealed class BatchScheduler : IDisposable
     private async Task ExecuteJobAsync(JobItem job)
     {
         var settings = job.SettingsOverride ?? _settings;
-        var options = job.SubtitleOverride ?? _settings.Subtitle;
+        // 任务级设置优先：单任务可独立指定字幕方案与翻译策略
+        var options = job.SubtitleOverride ?? settings.Subtitle ?? _settings.Subtitle;
+        var translationSettings = settings.Translation ?? _settings.Translation;
         using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_masterCts.Token);
         Ui(() => job.Cts = jobCts);
         var ct = jobCts.Token;
@@ -266,7 +268,7 @@ public sealed class BatchScheduler : IDisposable
             var info = await _probe.ProbeAsync(job.FilePath, ct);
             Ui(() => { job.MediaInfo = info; job.AppendLog($"探测完成：{info.Width}×{info.Height} · {info.VideoCodec} · 字幕 {info.SubtitleTracks.Count} 条"); });
 
-            var translation = job.TranslationOverride ?? _settings.Translation.Default;
+            var translation = job.TranslationOverride ?? translationSettings.Default;
             SubtitlePlan? plan = null;
             if (options.Mode != SubtitleMode.None || translation.Enabled)
             {
@@ -283,15 +285,15 @@ public sealed class BatchScheduler : IDisposable
                     if (options.Mode == SubtitleMode.ExtractEmbedded)
                         throw new InvalidOperationException("「仅提取字幕」与翻译互斥，请选择硬压制或软封装后再翻译");
 
-                    var provider = _settings.Translation.FindProvider(translation.ProviderId)
-                                   ?? _settings.Translation.Providers.FirstOrDefault();
+                    var provider = translationSettings.FindProvider(translation.ProviderId)
+                                   ?? translationSettings.Providers.FirstOrDefault();
                     if (provider is null)
                         throw new InvalidOperationException("未配置翻译引擎，请先打开「翻译设置」添加 Ollama 或云端接口");
 
                     var providerChain = new List<TranslationProviderConfig> { provider };
                     if (translation.AutoFallback)
                     {
-                        providerChain.AddRange(_settings.Translation.Providers
+                        providerChain.AddRange(translationSettings.Providers
                             .Where(p => p.Enabled && !string.Equals(p.Id, provider.Id, StringComparison.OrdinalIgnoreCase)));
                     }
 

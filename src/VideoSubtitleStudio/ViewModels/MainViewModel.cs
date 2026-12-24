@@ -40,6 +40,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SubtitleSettingsCommand = new RelayCommand(OpenSubtitleSettings);
         TranslationSettingsCommand = new RelayCommand(OpenTranslationSettings);
         EditJobSubtitleCommand = new RelayCommand(p => { if (p is JobItem j) EditJobSubtitle(j); });
+        EditJobSettingsCommand = new RelayCommand(p => { if (p is JobItem j) EditJobSettings(j); });
         ProofreadCommand = new RelayCommand(p => { if (p is JobItem j) Proofread(j); });
         OpenRuntimeFolderCommand = new RelayCommand(EmbeddedRuntime.OpenRuntimeFolder);
         RemoveJobCommand = new RelayCommand(p => { if (p is JobItem j) _scheduler?.Remove(j); });
@@ -116,6 +117,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand SubtitleSettingsCommand { get; }
     public RelayCommand TranslationSettingsCommand { get; }
     public RelayCommand EditJobSubtitleCommand { get; }
+    public RelayCommand EditJobSettingsCommand { get; }
     public RelayCommand ProofreadCommand { get; }
     public RelayCommand OpenRuntimeFolderCommand { get; }
     public RelayCommand RemoveJobCommand { get; }
@@ -262,7 +264,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void EditJobSubtitle(JobItem job)
     {
         if (_paths is null) return;
-        var initial = job.SubtitleOverride ?? _settings.Subtitle;
+        var initial = job.SubtitleOverride ?? job.SettingsOverride?.Subtitle ?? _settings.Subtitle;
         var window = new SubtitleWindow(initial, _paths, job.FilePath, job.MediaInfo,
             _settings.Subtitle, _settings.Translation, job.TranslationOverride)
         {
@@ -277,6 +279,40 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             job.AppendLog($"单任务字幕方案：{StatusMessage}");
             AppendGlobalLog(StatusMessage);
         }
+    }
+
+    private void EditJobSettings(JobItem job)
+    {
+        var initial = (job.SettingsOverride ?? _settings).Clone();
+        var window = new SettingsWindow(initial, $"单任务转换设置 · {job.FileName}", jobMode: true)
+        {
+            Owner = Application.Current.MainWindow
+        };
+        if (window.ShowDialog() != true) return;
+
+        var applied = 0;
+        void Apply(JobItem target)
+        {
+            target.SettingsOverride = window.UseGlobalRequested ? null : window.Result.Clone();
+            target.AppendLog(window.UseGlobalRequested
+                ? "已切换为跟随全局转换设置"
+                : $"单任务转换设置：{target.SettingsSummary}");
+            applied++;
+        }
+
+        Apply(job);
+        if (window.ApplyToAll)
+        {
+            foreach (var other in _scheduler?.Jobs.Where(j => j != job && j.Stage == JobStage.Imported).ToList()
+                                 ?? new List<JobItem>())
+                Apply(other);
+        }
+
+        StatusMessage = window.UseGlobalRequested
+            ? $"{job.FileName} 已恢复跟随全局转换设置"
+            : $"{job.FileName} 已应用独立转换设置：{job.SettingsSummary}" +
+              (applied > 1 ? $"（同时应用到 {applied - 1} 个待处理任务）" : "");
+        AppendGlobalLog(StatusMessage);
     }
 
     private void Proofread(JobItem job)

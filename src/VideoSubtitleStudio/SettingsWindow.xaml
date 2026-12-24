@@ -11,7 +11,12 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <TextBlock Text="默认转换配置" FontSize="15" Foreground="{StaticResource Text}" Margin="0,0,0,14"/>
+        <StackPanel>
+            <TextBlock x:Name="HeaderText" Text="默认转换配置" FontSize="15" Foreground="{StaticResource Text}" Margin="0,0,0,6"/>
+            <TextBlock x:Name="JobModeHint" Visibility="Collapsed" FontSize="11" Foreground="{StaticResource SubText}"
+                       Margin="0,0,0,8" TextWrapping="Wrap"
+                       Text="这里的设置只对当前这个视频生效，不影响全局配置；字幕方案与翻译请在「字幕/翻译」里单独设置。"/>
+        </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
             <StackPanel>
                 <TextBlock Text="输出格式" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
@@ -110,9 +115,15 @@
                          ToolTip="例如 https://open.feishu.cn/open-apis/bot/v2/hook/xxx 或自建接口"/>
             </StackPanel>
         </ScrollViewer>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="取消" Style="{StaticResource FlatButton}" Width="80" Margin="0,0,8,0" Click="Cancel_Click"/>
-            <Button Content="保存" Style="{StaticResource PrimaryButton}" Width="80" Click="Ok_Click"/>
-        </StackPanel>
+        <Grid Grid.Row="2" Margin="0,16,0,0">
+            <CheckBox x:Name="ApplyToAllCheck" Content="同时应用到所有未开始的任务" Visibility="Collapsed"
+                      VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{StaticResource Text}"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="UseGlobalButton" Content="跟随全局设置" Style="{StaticResource FlatButton}"
+                        Visibility="Collapsed" Padding="12,4" Margin="0,0,10,0" Click="UseGlobal_Click"/>
+                <Button Content="取消" Style="{StaticResource FlatButton}" Width="80" Margin="0,0,8,0" Click="Cancel_Click"/>
+                <Button Content="保存" Style="{StaticResource PrimaryButton}" Width="80" Click="Ok_Click"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>
