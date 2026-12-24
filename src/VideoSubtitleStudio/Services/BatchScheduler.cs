@@ -1,0 +1,486 @@
+using System.Collections.ObjectModel;
+using System.Text;
+using System.Windows;
+using VideoSubtitleStudio.Models;
+
+namespace VideoSubtitleStudio.Services;
+
+public sealed class BatchScheduler : IDisposable
+{
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv", ".wmv", ".mpg", ".mpeg", ".3gp"
+    };
+    private static readonly HashSet<string> SubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".srt", ".ass", ".ssa", ".vtt"
+    };
+
+    private readonly RuntimePaths _paths;
+    private readonly MediaProbeService _probe;
+    private readonly FfmpegRunner _runner;
+    private readonly SubtitleService _subtitleService;
+    private readonly TranslationCache _translationCache;
+    private readonly TranslationService _translationService;
+    private readonly AppSettings _settings;
+    private readonly SemaphoreSlim _semaphore;
+    private CancellationTokenSource _masterCts = new();
+    private int _nextId;
+    private bool _dispatching;
+    private volatile bool _pauseRequested;
+
+    public ObservableCollection<JobItem> Jobs { get; } = new();
+    public event EventHandler<string>? StatusChanged;
+
+    public bool IsRunning => _dispatching;
+    public bool IsPaused => _pauseRequested;
+
+    public BatchScheduler(RuntimePaths paths, AppSettings settings)
+    {
+        _paths = paths;
+        _probe = new MediaProbeService(paths.FfprobePath);
+        _runner = new FfmpegRunner(paths.FfmpegPath);
+        _subtitleService = new SubtitleService(_runner);
+        _translationCache = new TranslationCache();
+        _translationService = new TranslationService(_translationCache);
+        _settings = settings;
+        _semaphore = new SemaphoreSlim(Math.Clamp(settings.Concurrency, 1, 4), 4);
+    }
+
+    public int EnqueueFiles(IEnumerable<string> filePaths)
+    {
+        var all = filePaths.Where(File.Exists).ToList();
+        var subtitleByBaseName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sub in all.Where(p => SubtitleExtensions.Contains(Path.GetExtension(p))))
+        {
+            var key = Path.GetFileNameWithoutExtension(sub);
+            subtitleByBaseName[key] = sub;
+        }
+
+        var added = 0;
+        var existing = new HashSet<string>(Jobs.Select(j => j.FilePath), StringComparer.OrdinalIgnoreCase);
+        foreach (var path in all)
+        {
+            if (!VideoExtensions.Contains(Path.GetExtension(path))) continue;
+            if (!existing.Add(path)) continue;
+            var job = new JobItem { Id = ++_nextId, FilePath = path };
+            if (subtitleByBaseName.TryGetValue(Path.GetFileNameWithoutExtension(path), out var subPath))
+            {
+                job.SubtitleOverride = new SubtitleOptions
+                {
+                    Mode = SubtitleMode.ExternalBurn,
+                    ExternalPath = subPath
+                };
+                job.AppendLog($"自动关联同名外挂字幕：{Path.GetFileName(subPath)}");
+            }
+            job.AppendLog($"已加入队列：{path}");
+            Jobs.Add(job);
+            added++;
+        }
+        if (added > 0)
+            StatusChanged?.Invoke(this, $"已添加 {added} 个视频");
+        return added;
+    }
+
+    public int EnqueueFolder(string folder, bool recursive = true)
+    {
+        if (!Directory.Exists(folder)) return 0;
+        var files = Directory.EnumerateFiles(folder, "*", recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly);
+        return EnqueueFiles(files);
+    }
+
+    public void Start()
+    {
+        if (_dispatching) return;
+        _pauseRequested = false;
+        _masterCts = new CancellationTokenSource();
+        _ = DispatchLoopAsync();
+        StatusChanged?.Invoke(this, "批量任务已开始");
+    }
+
+    public void Pause()
+    {
+        _pauseRequested = true;
+        StatusChanged?.Invoke(this, "已暂停派发新任务，当前运行中的任务将完成");
+    }
+
+    public void Resume()
+    {
+        if (!_pauseRequested) return;
+        _pauseRequested = false;
+        StatusChanged?.Invoke(this, "已恢复批量任务");
+    }
+
+    public void CancelAll()
+    {
+        _pauseRequested = false;
+        CancelCore(_masterCts);
+        _masterCts = new CancellationTokenSource();
+        StatusChanged?.Invoke(this, "已请求取消全部任务");
+    }
+
+    public void CancelJob(JobItem job)
+    {
+        if (job.Cts is not null) CancelCore(job.Cts);
+        else if (!job.IsFinished)
+        {
+            Ui(() => { job.Stage = JobStage.Cancelled; job.StageNote = "用户取消"; job.FinishedAt = DateTime.Now; });
+        }
+    }
+
+    public void Retry(JobItem job)
+    {
+        Ui(() =>
+        {
+            job.Stage = JobStage.Imported;
+            job.Progress = 0;
+            job.Speed = string.Empty;
+            job.Eta = string.Empty;
+            job.ErrorMessage = string.Empty;
+            job.StageNote = "等待重试";
+            job.FinishedAt = null;
+            job.AppendLog("重新加入队列");
+        });
+        if (!_dispatching) Start();
+    }
+
+    public void RetryFailed()
+    {
+        foreach (var job in Jobs.Where(j => j.IsFailed).ToList()) Retry(job);
+    }
+
+    public void Remove(JobItem job)
+    {
+        if (job.IsActive) CancelJob(job);
+        Ui(() => Jobs.Remove(job));
+    }
+
+    public void ClearCompleted()
+    {
+        foreach (var job in Jobs.Where(j => j.IsFinished).ToList()) Jobs.Remove(job);
+    }
+
+    public void UpdateConcurrency(int value)
+    {
+        var capped = Math.Clamp(value, 1, 4);
+        var diff = capped - _semaphore.CurrentCount;
+        if (diff > 0)
+        {
+            try { _semaphore.Release(diff); } catch (SemaphoreFullException) { }
+        }
+        else if (diff < 0)
+        {
+            for (var i = 0; i < -diff; i++)
+            {
+                if (!_semaphore.Wait(0)) break;
+            }
+        }
+    }
+
+    public Task<byte[]?> CapturePreviewAsync(string sourcePath, MediaInfo mediaInfo, SubtitleOptions options, double atSeconds, CancellationToken ct)
+        => _subtitleService.CapturePreviewAsync(sourcePath, mediaInfo, options, atSeconds, _runner, ct);
+
+    public int TranslationCacheCount => _translationCache.Count();
+    public void ClearTranslationCache() => _translationCache.Clear();
+
+    private static void CancelCore(CancellationTokenSource cts)
+    {
+        try { if (!cts.IsCancellationRequested) cts.Cancel(); } catch { /* 已释放 */ }
+    }
+
+    private async Task DispatchLoopAsync()
+    {
+        _dispatching = true;
+        try
+        {
+            while (!_masterCts.IsCancellationRequested)
+            {
+                if (_pauseRequested)
+                {
+                    await Task.Delay(150);
+                    continue;
+                }
+
+                await _semaphore.WaitAsync(_masterCts.Token);
+                JobItem? next = null;
+                Ui(() => next = Jobs.FirstOrDefault(j => j.Stage == JobStage.Imported));
+                if (next is null)
+                {
+                    _semaphore.Release();
+                    await Task.Delay(150);
+                    continue;
+                }
+
+                Ui(() => { next.Stage = JobStage.Probing; next.StageNote = "探测媒体信息"; next.ErrorMessage = string.Empty; });
+                _ = ExecuteJobAsync(next);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常停止
+        }
+        finally
+        {
+            _dispatching = false;
+        }
+    }
+
+    private async Task ExecuteJobAsync(JobItem job)
+    {
+        var settings = job.SettingsOverride ?? _settings;
+        var options = job.SubtitleOverride ?? _settings.Subtitle;
+        using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_masterCts.Token);
+        Ui(() => job.Cts = jobCts);
+        var ct = jobCts.Token;
+        TempWorkspace? ws = null;
+
+        try
+        {
+            Ui(() => { job.Stage = JobStage.Probing; job.StageNote = "探测媒体信息"; });
+            var info = await _probe.ProbeAsync(job.FilePath, ct);
+            Ui(() => { job.MediaInfo = info; job.AppendLog($"探测完成：{info.Width}×{info.Height} · {info.VideoCodec} · 字幕 {info.SubtitleTracks.Count} 条"); });
+
+            var translation = job.TranslationOverride ?? _settings.Translation.Default;
+            SubtitlePlan? plan = null;
+            if (options.Mode != SubtitleMode.None || translation.Enabled)
+            {
+                Ui(() => { job.Stage = JobStage.Subtitles; job.StageNote = translation.Enabled ? "准备字幕与翻译" : "处理字幕"; });
+                ws = new TempWorkspace(job.FilePath);
+                var outputExt = settings.OutputFormat == OutputFormat.Remux
+                    ? Path.GetExtension(job.FilePath)
+                    : settings.OutputFormat is OutputFormat.MkvH264 or OutputFormat.MkvH265 ? ".mkv" : ".mp4";
+                var isMp4Like = outputExt.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                                outputExt.Equals(".mov", StringComparison.OrdinalIgnoreCase);
+
+                if (translation.Enabled)
+                {
+                    if (options.Mode == SubtitleMode.ExtractEmbedded)
+                        throw new InvalidOperationException("「仅提取字幕」与翻译互斥，请选择硬压制或软封装后再翻译");
+
+                    var provider = _settings.Translation.FindProvider(translation.ProviderId)
+                                   ?? _settings.Translation.Providers.FirstOrDefault();
+                    if (provider is null)
+                        throw new InvalidOperationException("未配置翻译引擎，请先打开「翻译设置」添加 Ollama 或云端接口");
+
+                    SubtitleDocument sourceDoc;
+                    if (options.Mode is SubtitleMode.ExternalBurn or SubtitleMode.ExternalSoft)
+                    {
+                        var subPath = SubtitleService.ResolveEffectiveExternalPath(options);
+                        sourceDoc = SubtitleParser.Load(subPath).Document;
+                        Ui(() => job.AppendLog($"翻译源：外挂字幕 {Path.GetFileName(subPath)}（{sourceDoc.Cues.Count} 条）"));
+                    }
+                    else if (options.Mode == SubtitleMode.EmbeddedBurn)
+                    {
+                        SubtitleService.ValidateEmbeddedTrack(job, options, requireText: true);
+                        var extractArgs = new[]
+                        {
+                            "-i", ws.InputPath, "-map", $"0:s:{options.EmbeddedTrackIndex}",
+                            "-c:s", "srt", ws.EmbeddedSrtPath
+                        };
+                        var extractResult = await _runner.RunAsync(extractArgs, 0, null, ct, ws.Path);
+                        if (!extractResult.Success)
+                            throw new InvalidOperationException(MediaProbeService.ClassifyError(extractResult.ErrorText, "提取内嵌字幕用于翻译失败"));
+                        sourceDoc = SubtitleParser.Load(ws.EmbeddedSrtPath).Document;
+                        Ui(() => job.AppendLog($"翻译源：内嵌字幕轨 #{options.EmbeddedTrackIndex + 1}（{sourceDoc.Cues.Count} 条）"));
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException("已开启字幕翻译，但未指定字幕来源；请在「字幕设置」中选择内嵌字幕直压或外挂字幕");
+                    }
+
+                    Ui(() => { job.Stage = JobStage.Translating; job.StageNote = $"翻译中 · {provider.Name}"; });
+                    var tr = await _translationService.TranslateAsync(sourceDoc, translation, provider,
+                        s => Ui(() => job.AppendLog(s)),
+                        p => Ui(() => job.Progress = p * 0.6), ct);
+                    foreach (var (idx, edited) in job.ManualTranslations)
+                        if (idx >= 0 && idx < tr.Translated.Count) tr.Translated[idx].Text = edited;
+                    Ui(() =>
+                    {
+                        job.TranslationResult = tr;
+                        job.Progress = 60;
+                        job.Stage = JobStage.Subtitles;
+                        job.StageNote = "生成译文压制文件";
+                    });
+
+                    var finalDoc = TranslationService.ApplyBilingual(sourceDoc, tr, translation);
+                    finalDoc.PlayResX = info.Width > 0 ? info.Width : 1920;
+                    finalDoc.PlayResY = info.Height > 0 ? info.Height : 1080;
+                    var style = options.Style.Clone();
+                    style.FontSize = Math.Max(8, (int)Math.Round(style.FontSize * finalDoc.PlayResY / 1080.0));
+                    var utf8 = new UTF8Encoding(false);
+                    await File.WriteAllTextAsync(ws.TranslatedAssPath, finalDoc.ToAss(style), utf8, ct);
+                    await File.WriteAllTextAsync(ws.TranslatedSrtPath, finalDoc.ToSrt(), utf8, ct);
+
+                    var soft = options.Mode == SubtitleMode.ExternalSoft;
+                    plan = new SubtitlePlan
+                    {
+                        Mode = soft ? SubtitleMode.ExternalSoft : SubtitleMode.ExternalBurn,
+                        ExternalInputPath = soft && isMp4Like ? ws.TranslatedSrtPath : ws.TranslatedAssPath,
+                        ExternalUseAss = !(soft && isMp4Like),
+                        ForceStyle = options.Style.ToForceStyleString(),
+                        LanguageTag = translation.TargetLanguage
+                    };
+                    Ui(() => job.AppendLog($"译文已生成：{finalDoc.Cues.Count} 条，{(translation.Bilingual ? "双语" : "单语")}字幕，压制方式 {(soft ? "软封装" : "硬压制")}"));
+                }
+                else
+                {
+                    if (options.Mode is SubtitleMode.EmbeddedBurn or SubtitleMode.ExtractEmbedded)
+                    {
+                        SubtitleService.ValidateEmbeddedTrack(job, options, requireText: options.Mode == SubtitleMode.ExtractEmbedded);
+                        var track = info.SubtitleTracks[options.EmbeddedTrackIndex];
+                        Ui(() => job.AppendLog($"选用内嵌字幕轨 #{options.EmbeddedTrackIndex + 1}：{track.LanguageOrTitle}{(track.IsText ? "文本" : "位图")}"));
+                    }
+
+                    string? externalPath = null;
+                    if (options.Mode is SubtitleMode.ExternalBurn or SubtitleMode.ExternalSoft)
+                    {
+                        externalPath = await _subtitleService.PrepareExternalAsync(
+                            options, info, ws, generateSrt: isMp4Like,
+                            s => Ui(() => job.AppendLog(s)), ct);
+                    }
+
+                    string? extractedPath = null;
+                    if (options.Mode == SubtitleMode.ExtractEmbedded)
+                    {
+                        extractedPath = SubtitleService.ResolveExtractPath(job, options, settings);
+                        extractedPath = await _subtitleService.ExtractEmbeddedAsync(
+                            options, ws, extractedPath, s => Ui(() => job.AppendLog(s)), ct);
+                        if (string.IsNullOrEmpty(extractedPath))
+                        {
+                            Ui(() =>
+                            {
+                                job.Stage = JobStage.Cancelled;
+                                job.StageNote = "字幕文件已存在（跳过策略）";
+                                job.FinishedAt = DateTime.Now;
+                            });
+                            return;
+                        }
+                        Ui(() =>
+                        {
+                            job.Stage = JobStage.Completed;
+                            job.Progress = 100;
+                            job.StageNote = "字幕已提取";
+                            job.OutputPath = extractedPath;
+                            job.FinishedAt = DateTime.Now;
+                            job.AppendLog($"字幕提取完成：{extractedPath}");
+                        });
+                        StatusChanged?.Invoke(this, $"字幕已提取：{job.FileName}");
+                        return;
+                    }
+
+                    plan = SubtitleService.ResolvePlan(job, options, externalPath, !isMp4Like, extractedPath);
+                }
+            }
+
+            Ui(() => { job.Stage = JobStage.Encoding; job.StageNote = "准备输出"; });
+            var outputPath = ConversionService.ResolveOutputPath(job, settings);
+            if (string.IsNullOrEmpty(outputPath))
+            {
+                Ui(() =>
+                {
+                    job.Stage = JobStage.Cancelled;
+                    job.StageNote = "输出文件已存在（跳过策略）";
+                    job.FinishedAt = DateTime.Now;
+                    job.AppendLog("按冲突策略跳过现有输出文件");
+                });
+                return;
+            }
+
+            Ui(() => job.OutputPath = outputPath);
+
+            if (settings.OutputFormat == OutputFormat.Remux)
+            {
+                var args = ConversionService.BuildArguments(job, settings, outputPath,
+                    s => Ui(() => job.AppendLog(s)), workspace: ws, plan: plan);
+                Ui(() => { job.StageNote = "无损重封装"; job.AppendLog("执行无损重封装"); });
+                var result = await _runner.RunAsync(args, info.DurationSeconds,
+                    (p, speed, eta) => Ui(() => { job.Progress = p; job.Speed = speed; job.Eta = eta; }),
+                    ct, ws?.Path);
+                if (!result.Success)
+                {
+                    job.AppendLog(result.ErrorText);
+                    throw new InvalidOperationException(MediaProbeService.ClassifyError(result.ErrorText, "重封装失败"));
+                }
+            }
+            else
+            {
+                var candidates = ConversionService.GetEncoderCandidates(settings);
+                RunResult? lastResult = null;
+                for (var i = 0; i < candidates.Count; i++)
+                {
+                    var encoder = candidates[i];
+                    var args = ConversionService.BuildArguments(job, settings, outputPath,
+                        s => Ui(() => job.AppendLog(s)), encoder, ws, plan);
+                    Ui(() =>
+                    {
+                        job.StageNote = $"压制中 · {encoder}";
+                        job.Progress = 0;
+                        job.AppendLog($"开始编码：{encoder}");
+                    });
+                    lastResult = await _runner.RunAsync(args, info.DurationSeconds,
+                        (p, speed, eta) => Ui(() => { job.Progress = p; job.Speed = speed; job.Eta = eta; }),
+                        ct, ws?.Path);
+                    if (lastResult.Success) break;
+
+                    job.AppendLog(lastResult.ErrorText);
+                    if (i == candidates.Count - 1)
+                        throw new InvalidOperationException(MediaProbeService.ClassifyError(lastResult.ErrorText, "视频编码失败"));
+                    Ui(() => job.AppendLog($"编码器 {encoder} 不可用，尝试回退到 {candidates[i + 1]}"));
+                }
+            }
+
+            Ui(() =>
+            {
+                job.Stage = JobStage.Completed;
+                job.Progress = 100;
+                job.StageNote = "已完成";
+                job.FinishedAt = DateTime.Now;
+                job.AppendLog($"输出完成：{outputPath}");
+            });
+            StatusChanged?.Invoke(this, $"完成：{job.FileName}");
+        }
+        catch (OperationCanceledException)
+        {
+            Ui(() =>
+            {
+                job.Stage = JobStage.Cancelled;
+                job.StageNote = "已取消";
+                job.FinishedAt = DateTime.Now;
+                job.AppendLog("任务已取消");
+            });
+        }
+        catch (Exception ex)
+        {
+            Ui(() =>
+            {
+                job.Stage = JobStage.Failed;
+                job.ErrorMessage = ex.Message;
+                job.StageNote = "失败";
+                job.FinishedAt = DateTime.Now;
+                job.AppendLog($"失败：{ex.Message}");
+            });
+            StatusChanged?.Invoke(this, $"失败：{job.FileName} - {ex.Message}");
+        }
+        finally
+        {
+            ws?.Dispose();
+            Ui(() => job.Cts = null);
+            _semaphore.Release();
+        }
+    }
+
+    private static void Ui(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) action();
+        else dispatcher.Invoke(action);
+    }
+
+    public void Dispose()
+    {
+        CancelAll();
+        _translationCache.Dispose();
+        _semaphore.Dispose();
+        _masterCts.Dispose();
+    }
+}

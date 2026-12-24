@@ -1,0 +1,210 @@
+<Window x:Class="VideoSubtitleStudio.SubtitleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="字幕方案与样式" Width="860" Height="680" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Bg}"
+        FontFamily="Microsoft YaHei UI" FontSize="12">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock x:Name="TitleText" Text="全局默认字幕方案" FontSize="15" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="选择字幕来源与合成方式。硬压制会重编码视频；软封装为无损秒出。" FontSize="11"
+                       Foreground="{StaticResource SubText}" Margin="0,4,0,10"/>
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.05*"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                <StackPanel>
+                    <TextBlock Text="字幕方案" Foreground="{StaticResource SubText}" Margin="0,0,0,6"/>
+                    <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+                            BorderThickness="1" CornerRadius="6" Padding="10,8">
+                        <StackPanel>
+                            <RadioButton x:Name="ModeNone" GroupName="SubMode" Content="不处理字幕（仅格式转换，保留原有软轨）"
+                                         Foreground="{StaticResource Text}" Margin="0,3"/>
+                            <RadioButton x:Name="ModeEmbeddedBurn" GroupName="SubMode" Content="内嵌软字幕直接压制（文本 libass / 位图 overlay）"
+                                         Foreground="{StaticResource Text}" Margin="0,3"/>
+                            <RadioButton x:Name="ModeExternalBurn" GroupName="SubMode" Content="外挂字幕硬压制（SRT / ASS / VTT）"
+                                         Foreground="{StaticResource Text}" Margin="0,3"/>
+                            <RadioButton x:Name="ModeExternalSoft" GroupName="SubMode" Content="外挂字幕软封装（无损添加独立字幕轨）"
+                                         Foreground="{StaticResource Text}" Margin="0,3"/>
+                            <RadioButton x:Name="ModeExtract" GroupName="SubMode" Content="仅提取内嵌字幕为 SRT / ASS 文件"
+                                         Foreground="{StaticResource Text}" Margin="0,3"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="来源设置" Foreground="{StaticResource SubText}" Margin="0,12,0,6"/>
+                    <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+                            BorderThickness="1" CornerRadius="6" Padding="10,10">
+                        <StackPanel>
+                            <TextBlock Text="内嵌字幕轨（用于直压 / 提取）" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="TrackCombo" Height="28" Margin="0,0,0,10"/>
+                            <TextBlock Text="外挂字幕文件（用于硬压 / 软封装）" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="ExternalBox" Height="28" VerticalContentAlignment="Center" Padding="6,0"
+                                         ToolTip="可直接填写路径，或点击浏览选择 SRT/ASS/VTT；自动识别 UTF-8/GBK/BIG5"/>
+                                <Button Grid.Column="1" Content="浏览" Style="{StaticResource FlatButton}" Padding="10,4"
+                                        Margin="6,0,0,0" Click="BrowseSubtitle_Click"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="100"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="语言标签（软封装 / 提取命名）" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="LangBox" Height="28" VerticalContentAlignment="Center" Padding="6,0" Text="chi"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="提取格式" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="ExtractCombo" Height="28">
+                                        <ComboBoxItem Content="SRT"/>
+                                        <ComboBoxItem Content="ASS"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="字幕样式（硬压制 / 预览生效）" Foreground="{StaticResource SubText}" Margin="0,12,0,6"/>
+                    <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+                            BorderThickness="1" CornerRadius="6" Padding="10,10">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.4*"/>
+                                    <ColumnDefinition Width="70"/>
+                                    <ColumnDefinition Width="80"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="字体" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="FontBox" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="字号(1080p)" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="SizeBox" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="位置" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="AlignCombo" Height="28"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="文字颜色" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="ColorBox" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="描边颜色" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="OutlineColorBox" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="描边 / 阴影" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBox x:Name="OutlineBox" Width="32" Height="28" VerticalContentAlignment="Center" TextAlignment="Center"/>
+                                        <TextBox x:Name="ShadowBox" Width="32" Height="28" VerticalContentAlignment="Center" TextAlignment="Center" Margin="4,0,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Margin="8,0,0,0">
+                                    <TextBlock Text="底部边距" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="MarginBox" Height="28" VerticalContentAlignment="Center" Padding="6,0"/>
+                                </StackPanel>
+                            </Grid>
+                            <CheckBox x:Name="BoldCheck" Content="粗体" Foreground="{StaticResource Text}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="此任务翻译覆盖（可选）" Foreground="{StaticResource SubText}" Margin="0,12,0,6"/>
+                    <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+                            BorderThickness="1" CornerRadius="6" Padding="10">
+                        <StackPanel>
+                            <CheckBox x:Name="OverrideTranslationCheck" Content="单独设置此任务的翻译策略（不勾选则跟随全局）"
+                                      Foreground="{StaticResource Text}" Margin="0,0,0,8" Checked="OverrideTranslation_Changed"
+                                      Unchecked="OverrideTranslation_Changed"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="90"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="翻译开关" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="JobTranslationEnableCombo" Height="28">
+                                        <ComboBoxItem Content="启用翻译"/>
+                                        <ComboBoxItem Content="禁用翻译"/>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="引擎" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="JobProviderCombo" Height="28" DisplayMemberPath="Name"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="目标语言" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="JobTargetLangCombo" Height="28"/>
+                                </StackPanel>
+                            </Grid>
+                            <CheckBox x:Name="JobBilingualCheck" Content="双语字幕" Foreground="{StaticResource Text}" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Column="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+                    BorderThickness="1" CornerRadius="6" Padding="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="压制效果预览" Foreground="{StaticResource SubText}" Margin="0,0,0,8"/>
+                    <Border Grid.Row="1" Background="#111827" CornerRadius="4" MinHeight="240">
+                        <Grid>
+                            <Image x:Name="PreviewImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="PreviewHint" Text="选择视频与字幕后点击「生成预览」"
+                                       Foreground="#9CA3AF" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" TextAlignment="Center" Margin="20"/>
+                        </Grid>
+                    </Border>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="截取时间(秒)" Foreground="{StaticResource SubText}" VerticalAlignment="Center"/>
+                        <TextBox x:Name="SeekBox" Width="60" Height="26" Margin="6,0,0,0" Text="2"
+                                 VerticalContentAlignment="Center" TextAlignment="Center"/>
+                        <Button x:Name="PreviewButton" Content="生成预览" Style="{StaticResource PrimaryButton}" Padding="10,4"
+                                Margin="8,0,0,0" Click="Preview_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="PreviewStatus" Grid.Row="3" Text="" Foreground="{StaticResource SubText}"
+                               FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button x:Name="ResetButton" Content="恢复全局默认" Style="{StaticResource FlatButton}" Visibility="Collapsed"
+                    Margin="0,0,10,0" Click="Reset_Click"/>
+            <Button Content="取消" Style="{StaticResource FlatButton}" Width="80" Margin="0,0,8,0" Click="Cancel_Click"/>
+            <Button Content="保存" Style="{StaticResource PrimaryButton}" Width="80" Click="Ok_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,344 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Text;
+using System.Windows;
+using System.Windows.Data;
+using System.Windows.Threading;
+using WinForms = System.Windows.Forms;
+using VideoSubtitleStudio.Models;
+using VideoSubtitleStudio.Services;
+using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+
+namespace VideoSubtitleStudio.ViewModels;
+
+public sealed class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly AppSettings _settings;
+    private readonly DispatcherTimer _refreshTimer;
+    private RuntimePaths? _paths;
+    private BatchScheduler? _scheduler;
+    private string _runtimeStatus = "正在初始化内置引擎...";
+    private string _statusFilter = "全部";
+    private string _stageFilter = string.Empty;
+    private string _statusMessage = "就绪";
+    private JobItem? _selectedJob;
+    private string _globalLog = string.Empty;
+    private bool _isEngineReady;
+
+    public MainViewModel()
+    {
+        _settings = AppSettings.Load();
+        AddFilesCommand = new RelayCommand(AddFiles);
+        AddFolderCommand = new RelayCommand(AddFolder);
+        StartCommand = new RelayCommand(() => _scheduler?.Start(), () => IsEngineReady);
+        PauseCommand = new RelayCommand(() => _scheduler?.Pause(), () => IsEngineReady);
+        ResumeCommand = new RelayCommand(() => _scheduler?.Resume(), () => IsEngineReady);
+        CancelAllCommand = new RelayCommand(() => _scheduler?.CancelAll(), () => IsEngineReady);
+        RetryFailedCommand = new RelayCommand(() => _scheduler?.RetryFailed(), () => IsEngineReady);
+        SettingsCommand = new RelayCommand(OpenSettings);
+        SubtitleSettingsCommand = new RelayCommand(OpenSubtitleSettings);
+        TranslationSettingsCommand = new RelayCommand(OpenTranslationSettings);
+        EditJobSubtitleCommand = new RelayCommand(p => { if (p is JobItem j) EditJobSubtitle(j); });
+        ProofreadCommand = new RelayCommand(p => { if (p is JobItem j) Proofread(j); });
+        OpenRuntimeFolderCommand = new RelayCommand(EmbeddedRuntime.OpenRuntimeFolder);
+        RemoveJobCommand = new RelayCommand(p => { if (p is JobItem j) _scheduler?.Remove(j); });
+        RetryJobCommand = new RelayCommand(p => { if (p is JobItem j) _scheduler?.Retry(j); });
+        CancelJobCommand = new RelayCommand(p => { if (p is JobItem j) _scheduler?.CancelJob(j); });
+        ViewLogCommand = new RelayCommand(p => { if (p is JobItem j) ShowLog(j); });
+        SetStatusFilterCommand = new RelayCommand(p => { if (p is string s) StatusFilter = s; });
+        SetStageFilterCommand = new RelayCommand(p => { if (p is string s) StageFilter = s; });
+        ClearCompletedCommand = new RelayCommand(() => _scheduler?.ClearCompleted());
+
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _refreshTimer.Tick += (_, _) => RefreshAggregates();
+        _refreshTimer.Start();
+    }
+
+    public ObservableCollection<JobItem> Jobs => _scheduler?.Jobs ?? new ObservableCollection<JobItem>();
+
+    public ICollectionView? FilteredJobs { get; private set; }
+
+    public bool IsEngineReady
+    {
+        get => _isEngineReady;
+        private set { if (Set(ref _isEngineReady, value)) RefreshCommands(); }
+    }
+
+    public int ConcurrencyIndex => Math.Clamp(_settings.Concurrency, 1, 4) - 1;
+
+    public void SetConcurrency(int value)
+    {
+        var capped = Math.Clamp(value, 1, 4);
+        _settings.Concurrency = capped;
+        _settings.Save();
+        _scheduler?.UpdateConcurrency(capped);
+    }
+
+    public string RuntimeStatus { get => _runtimeStatus; private set => Set(ref _runtimeStatus, value); }
+    public string StatusMessage { get => _statusMessage; private set => Set(ref _statusMessage, value); }
+    public string GlobalLog { get => _globalLog; private set => Set(ref _globalLog, value); }
+    public string StatusFilter { get => _statusFilter; set { if (Set(ref _statusFilter, value)) { ApplyFilter(); RefreshCommands(); } } }
+    public string StageFilter { get => _stageFilter; set { if (Set(ref _stageFilter, value)) ApplyFilter(); } }
+    public JobItem? SelectedJob { get => _selectedJob; set => Set(ref _selectedJob, value); }
+
+    public int TotalCount => Jobs.Count;
+    public bool HasNoJobs => TotalCount == 0;
+    public int ImportedCount => Jobs.Count(j => j.Stage == JobStage.Imported);
+    public int ProbingCount => Jobs.Count(j => j.Stage == JobStage.Probing);
+    public int SubtitlesCount => Jobs.Count(j => j.Stage == JobStage.Subtitles);
+    public int SubtitleStageCount => SubtitlesCount + TranslatingCount;
+    public int TranslatingCount => Jobs.Count(j => j.Stage == JobStage.Translating);
+    public int EncodingCount => Jobs.Count(j => j.Stage == JobStage.Encoding);
+    public int CompletedCount => Jobs.Count(j => j.Stage == JobStage.Completed);
+    public int FailedCount => Jobs.Count(j => j.Stage == JobStage.Failed);
+    public int ActiveCount => ProbingCount + SubtitlesCount + TranslatingCount + EncodingCount;
+    public double OverallProgress => TotalCount == 0 ? 0 : Jobs.Average(j => j.Stage == JobStage.Completed ? 100.0 : j.Progress);
+    public bool IsRunning => _scheduler?.IsRunning ?? false;
+    public bool IsPaused => _scheduler?.IsPaused ?? false;
+
+    public RelayCommand AddFilesCommand { get; }
+    public RelayCommand AddFolderCommand { get; }
+    public RelayCommand StartCommand { get; }
+    public RelayCommand PauseCommand { get; }
+    public RelayCommand ResumeCommand { get; }
+    public RelayCommand CancelAllCommand { get; }
+    public RelayCommand RetryFailedCommand { get; }
+    public RelayCommand SettingsCommand { get; }
+    public RelayCommand SubtitleSettingsCommand { get; }
+    public RelayCommand TranslationSettingsCommand { get; }
+    public RelayCommand EditJobSubtitleCommand { get; }
+    public RelayCommand ProofreadCommand { get; }
+    public RelayCommand OpenRuntimeFolderCommand { get; }
+    public RelayCommand RemoveJobCommand { get; }
+    public RelayCommand RetryJobCommand { get; }
+    public RelayCommand CancelJobCommand { get; }
+    public RelayCommand ViewLogCommand { get; }
+    public RelayCommand SetStatusFilterCommand { get; }
+    public RelayCommand SetStageFilterCommand { get; }
+    public RelayCommand ClearCompletedCommand { get; }
+
+    public async Task InitializeAsync()
+    {
+        try
+        {
+            var progress = new Progress<string>(msg =>
+            {
+                RuntimeStatus = msg;
+                AppendGlobalLog(msg);
+            });
+            var paths = await EmbeddedRuntime.EnsureExtractedAsync(progress);
+            _paths = paths;
+            _scheduler = new BatchScheduler(paths, _settings);
+            _scheduler.StatusChanged += (_, msg) =>
+            {
+                StatusMessage = msg;
+                AppendGlobalLog(msg);
+                Application.Current.Dispatcher.BeginInvoke(RefreshAggregates);
+            };
+            FilteredJobs = CollectionViewSource.GetDefaultView(Jobs);
+            FilteredJobs.Filter = FilterPredicate;
+            RuntimeStatus = "内置 FFmpeg 引擎已就绪（无需安装）";
+            IsEngineReady = true;
+            OnPropertyChanged(nameof(Jobs));
+            RefreshAggregates();
+        }
+        catch (Exception ex)
+        {
+            RuntimeStatus = "内置引擎初始化失败";
+            StatusMessage = ex.Message;
+            System.Windows.MessageBox.Show($"内置 FFmpeg 引擎释放失败：{ex.Message}\n请检查磁盘空间或 %LOCALAPPDATA% 写入权限。",
+                "初始化失败", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+        }
+    }
+
+    public void DropPaths(IEnumerable<string> paths)
+    {
+        if (!IsEngineReady) return;
+        var files = new List<string>();
+        foreach (var path in paths)
+        {
+            if (Directory.Exists(path)) _scheduler?.EnqueueFolder(path, recursive: true);
+            else if (File.Exists(path)) files.Add(path);
+        }
+        if (files.Count > 0) _scheduler?.EnqueueFiles(files);
+        RefreshAggregates();
+    }
+
+    private void AddFiles()
+    {
+        if (!IsEngineReady) return;
+        var dlg = new OpenFileDialog
+        {
+            Multiselect = true,
+            Title = "选择视频文件",
+            Filter = "视频文件|*.mp4;*.mkv;*.mov;*.avi;*.webm;*.m4v;*.ts;*.flv;*.wmv;*.mpg;*.mpeg|所有文件|*.*"
+        };
+        if (dlg.ShowDialog() == true) _scheduler?.EnqueueFiles(dlg.FileNames);
+        RefreshAggregates();
+    }
+
+    private void AddFolder()
+    {
+        if (!IsEngineReady) return;
+        using var dlg = new WinForms.FolderBrowserDialog { Description = "选择视频文件夹（含子目录）" };
+        if (dlg.ShowDialog() == WinForms.DialogResult.OK) _scheduler?.EnqueueFolder(dlg.SelectedPath, true);
+        RefreshAggregates();
+    }
+
+    private void OpenSettings()
+    {
+        var window = new SettingsWindow(_settings.Clone());
+        if (window.ShowDialog() == true)
+        {
+            var updated = window.Result;
+            updated.Save();
+            _settings.OutputFormat = updated.OutputFormat;
+            _settings.Quality = updated.Quality;
+            _settings.Hardware = updated.Hardware;
+            _settings.Resolution = updated.Resolution;
+            _settings.Concurrency = updated.Concurrency;
+            _settings.OutputDirectory = updated.OutputDirectory;
+            _settings.FileNameTemplate = updated.FileNameTemplate;
+            _settings.Collision = updated.Collision;
+            _settings.HardwareFallback = updated.HardwareFallback;
+            _settings.Subtitle = updated.Subtitle;
+            _settings.Translation = updated.Translation;
+            _scheduler?.UpdateConcurrency(updated.Concurrency);
+            StatusMessage = "全局设置已保存，将应用于之后开始的任务";
+            AppendGlobalLog(StatusMessage);
+        }
+    }
+
+    private void OpenSubtitleSettings()
+    {
+        if (_paths is null) return;
+        var window = new SubtitleWindow(_settings.Subtitle.Clone(), _paths)
+        {
+            Owner = Application.Current.MainWindow
+        };
+        if (window.ShowDialog() == true)
+        {
+            _settings.Subtitle = window.Result;
+            _settings.Save();
+            StatusMessage = $"全局字幕方案已更新：{window.Result}";
+            AppendGlobalLog(StatusMessage);
+        }
+    }
+
+    private void OpenTranslationSettings()
+    {
+        if (_paths is null) return;
+        var window = new TranslationWindow(_settings.Translation.Clone())
+        {
+            Owner = Application.Current.MainWindow
+        };
+        if (window.ShowDialog() == true)
+        {
+            _settings.Translation = window.Result;
+            _settings.Save();
+            StatusMessage = $"翻译设置已保存：{(window.Result.Default.Enabled ? "已启用字幕翻译" : "未启用字幕翻译")}";
+            AppendGlobalLog(StatusMessage);
+        }
+    }
+
+    private void EditJobSubtitle(JobItem job)
+    {
+        if (_paths is null) return;
+        var initial = job.SubtitleOverride ?? _settings.Subtitle;
+        var window = new SubtitleWindow(initial, _paths, job.FilePath, job.MediaInfo,
+            _settings.Subtitle, _settings.Translation, job.TranslationOverride)
+        {
+            Owner = Application.Current.MainWindow
+        };
+        if (window.ShowDialog() == true)
+        {
+            job.SubtitleOverride = window.Result;
+            job.TranslationOverride = window.ResultTranslationOverride;
+            StatusMessage = $"已设置 {job.FileName} 的字幕方案：{window.Result}" +
+                            (window.ResultTranslationOverride is not null ? $"（翻译{(window.ResultTranslationOverride.Enabled ? "开启" : "关闭")}）" : "");
+            job.AppendLog($"单任务字幕方案：{StatusMessage}");
+            AppendGlobalLog(StatusMessage);
+        }
+    }
+
+    private void Proofread(JobItem job)
+    {
+        if (job.TranslationResult is null) return;
+        var window = new SubtitleEditorWindow(job) { Owner = Application.Current.MainWindow };
+        if (window.ShowDialog() == true && window.RerunRequested)
+            _scheduler?.Retry(job);
+    }
+
+    private static void ShowLog(JobItem job)
+    {
+        new LogWindow(job.FileName, job.GetLogText()).ShowDialog();
+    }
+
+    private bool FilterPredicate(object obj)
+    {
+        if (obj is not JobItem job) return false;
+        var okStage = string.IsNullOrEmpty(StageFilter) || StageFilter switch
+        {
+            "导入" => job.Stage == JobStage.Imported,
+            "探测" => job.Stage == JobStage.Probing,
+            "字幕处理" => job.Stage is JobStage.Subtitles or JobStage.Translating,
+            "字幕翻译" => job.Stage == JobStage.Translating,
+            "压制" => job.Stage == JobStage.Encoding,
+            "完成" => job.Stage == JobStage.Completed,
+            _ => true
+        };
+        var okStatus = StatusFilter switch
+        {
+            "进行中" => job.IsActive,
+            "已完成" => job.Stage == JobStage.Completed,
+            "失败" => job.IsFailed,
+            _ => true
+        };
+        return okStage && okStatus;
+    }
+
+    private void ApplyFilter() => FilteredJobs?.Refresh();
+
+    private void RefreshCommands()
+    {
+        StartCommand.RaiseCanExecuteChanged();
+        PauseCommand.RaiseCanExecuteChanged();
+        ResumeCommand.RaiseCanExecuteChanged();
+        CancelAllCommand.RaiseCanExecuteChanged();
+        RetryFailedCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RefreshAggregates()
+    {
+        ApplyFilter();
+        OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(HasNoJobs));
+        OnPropertyChanged(nameof(ImportedCount));
+        OnPropertyChanged(nameof(ProbingCount));
+        OnPropertyChanged(nameof(SubtitlesCount));
+        OnPropertyChanged(nameof(SubtitleStageCount));
+        OnPropertyChanged(nameof(TranslatingCount));
+        OnPropertyChanged(nameof(EncodingCount));
+        OnPropertyChanged(nameof(CompletedCount));
+        OnPropertyChanged(nameof(FailedCount));
+        OnPropertyChanged(nameof(ActiveCount));
+        OnPropertyChanged(nameof(OverallProgress));
+        OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(IsPaused));
+        RefreshCommands();
+    }
+
+    private void AppendGlobalLog(string line)
+    {
+        var sb = new StringBuilder(GlobalLog);
+        sb.AppendLine($"[{DateTime.Now:HH:mm:ss}] {line}");
+        var lines = sb.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        GlobalLog = string.Join('\n', lines.TakeLast(60)) + "\n";
+    }
+
+    public void Dispose()
+    {
+        _refreshTimer.Stop();
+        _scheduler?.Dispose();
+    }
+}
