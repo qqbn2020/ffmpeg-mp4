@@ -51,7 +51,11 @@
                                    TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34"/>
                     </Border>
                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                        <Button Content="字幕/翻译" Style="{StaticResource FlatButton}" Padding="8,3" FontSize="11"
+                        <Button Content="预览" Style="{StaticResource FlatButton}" Padding="8,3" FontSize="11"
+                                ToolTip="播放源视频或已生成的输出文件"
+                                Command="{Binding DataContext.PreviewJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                CommandParameter="{Binding}"/>
+                        <Button Content="字幕/翻译" Style="{StaticResource FlatButton}" Padding="8,3" FontSize="11" Margin="6,0,0,0"
                                 ToolTip="为此任务单独设置字幕来源、压制方式、样式与翻译覆盖"
                                 Command="{Binding DataContext.EditJobSubtitleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                 CommandParameter="{Binding}"/>
@@ -139,6 +143,8 @@
                             MouseLeftButtonUp="RuntimeFolder_Click" ToolTip="点击打开内置引擎释放目录">
                         <TextBlock Text="内置引擎" Style="{StaticResource ChipText}"/>
                     </Border>
+                    <Button Content="关于" Style="{StaticResource FlatButton}" Padding="10,3" Margin="8,0,0,0"
+                            Command="{Binding AboutCommand}" ToolTip="版本信息与 GPL 第三方许可证声明"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -287,7 +293,13 @@
                          Background="{StaticResource MutedSurface}" BorderBrush="{StaticResource Border}"
                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
                 <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
-                    <Button Content="清除已完成" Style="{StaticResource FlatButton}" Padding="8,3" Command="{Binding ClearCompletedCommand}"/>
+                    <Button Content="导入清单" Style="{StaticResource FlatButton}" Padding="8,3" Command="{Binding ImportManifestCommand}"
+                            ToolTip="从 JSON 清单恢复任务与字幕/翻译配置"/>
+                    <Button Content="导出清单" Style="{StaticResource FlatButton}" Padding="8,3" Margin="6,0,0,0"
+                            Command="{Binding ExportManifestCommand}" ToolTip="保存当前队列与每任务配置为 JSON"/>
+                    <Button Content="导出报告" Style="{StaticResource FlatButton}" Padding="8,3" Margin="6,0,0,0"
+                            Command="{Binding ExportReportCommand}" ToolTip="将任务状态、耗时、错误导出为 CSV"/>
+                    <Button Content="清除已完成" Style="{StaticResource FlatButton}" Padding="8,3" Margin="6,0,0,0" Command="{Binding ClearCompletedCommand}"/>
                     <Button Content="打开引擎目录" Style="{StaticResource FlatButton}" Padding="8,3" Margin="6,0,0,0"
                             Command="{Binding OpenRuntimeFolderCommand}"/>
                 </StackPanel>

@@ -48,6 +48,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SetStatusFilterCommand = new RelayCommand(p => { if (p is string s) StatusFilter = s; });
         SetStageFilterCommand = new RelayCommand(p => { if (p is string s) StageFilter = s; });
         ClearCompletedCommand = new RelayCommand(() => _scheduler?.ClearCompleted());
+        PreviewJobCommand = new RelayCommand(p => { if (p is JobItem j) Preview(j); });
+        AboutCommand = new RelayCommand(() => new AboutWindow { Owner = Application.Current.MainWindow }.ShowDialog());
+        ImportManifestCommand = new RelayCommand(ImportManifest);
+        ExportManifestCommand = new RelayCommand(() => ExportFile(JobListSerializer.ExportManifest, "任务清单 JSON", "vss-jobs.json", "任务清单"));
+        ExportReportCommand = new RelayCommand(() => ExportFile(JobListSerializer.ExportReport, "任务报告 CSV", "vss-report.csv", "任务报告"));
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _refreshTimer.Tick += (_, _) => RefreshAggregates();
@@ -116,6 +121,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand SetStatusFilterCommand { get; }
     public RelayCommand SetStageFilterCommand { get; }
     public RelayCommand ClearCompletedCommand { get; }
+    public RelayCommand PreviewJobCommand { get; }
+    public RelayCommand AboutCommand { get; }
+    public RelayCommand ImportManifestCommand { get; }
+    public RelayCommand ExportManifestCommand { get; }
+    public RelayCommand ExportReportCommand { get; }
 
     public async Task InitializeAsync()
     {
@@ -272,6 +282,67 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private static void ShowLog(JobItem job)
     {
         new LogWindow(job.FileName, job.GetLogText()).ShowDialog();
+    }
+
+    private void Preview(JobItem job)
+    {
+        if (!File.Exists(job.FilePath))
+        {
+            StatusMessage = $"源文件不存在，无法预览：{job.FilePath}";
+            return;
+        }
+        new PreviewWindow(job) { Owner = Application.Current.MainWindow }.Show();
+    }
+
+    private void ImportManifest()
+    {
+        if (!IsEngineReady) return;
+        var dlg = new OpenFileDialog
+        {
+            Title = "导入任务清单",
+            Filter = "任务清单|*.json;*.vss.json|所有文件|*.*"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            var entries = JobListSerializer.ImportManifest(dlg.FileName);
+            var added = _scheduler?.EnqueueManifest(entries) ?? 0;
+            StatusMessage = $"已导入 {added} 个任务（清单共 {entries.Count} 项，缺失文件已跳过）";
+            AppendGlobalLog(StatusMessage);
+            RefreshAggregates();
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"任务清单导入失败：{ex.Message}", "导入清单",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void ExportFile(Action<IEnumerable<JobItem>, string> exporter, string filter, string defaultName, string label)
+    {
+        if (Jobs.Count == 0)
+        {
+            StatusMessage = "当前队列为空，无需导出";
+            return;
+        }
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = defaultName,
+            Filter = filter,
+            Title = $"导出{label}"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            exporter(Jobs, dlg.FileName);
+            StatusMessage = $"{label}已导出：{dlg.FileName}";
+            AppendGlobalLog(StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"{label}导出失败：{ex.Message}", $"导出{label}",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private bool FilterPredicate(object obj)

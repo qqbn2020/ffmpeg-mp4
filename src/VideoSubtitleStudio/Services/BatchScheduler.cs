@@ -89,6 +89,25 @@ public sealed class BatchScheduler : IDisposable
         return EnqueueFiles(files);
     }
 
+    public int EnqueueManifest(IEnumerable<JobManifestEntry> entries)
+    {
+        var list = entries.ToList();
+        var added = EnqueueFiles(list.Select(e => e.FilePath));
+        if (added == 0) return 0;
+        var byPath = new Dictionary<string, JobManifestEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in list) byPath[e.FilePath] = e;
+        foreach (var job in Jobs)
+        {
+            if (!byPath.TryGetValue(job.FilePath, out var e)) continue;
+            if (e.SettingsOverride is not null) job.SettingsOverride = e.SettingsOverride;
+            if (e.SubtitleOverride is not null) job.SubtitleOverride = e.SubtitleOverride;
+            if (e.TranslationOverride is not null) job.TranslationOverride = e.TranslationOverride;
+            if (e.ManualTranslations is not null) job.ManualTranslations = e.ManualTranslations;
+        }
+        StatusChanged?.Invoke(this, $"已从清单恢复 {added} 个任务及其配置");
+        return added;
+    }
+
     public void Start()
     {
         if (_dispatching) return;

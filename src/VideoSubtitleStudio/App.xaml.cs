@@ -37,6 +37,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args.Any(a => string.Equals(a, "--selftest4", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = RunSelfTest4Async();
+            return;
+        }
+
         if (e.Args.Any(a => string.Equals(a, "--uicheck", StringComparison.OrdinalIgnoreCase)))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -195,7 +202,14 @@ public partial class App : System.Windows.Application
             editorWin.Show();
             await Task.Delay(500);
             report.AppendLine($"EDITOR_VISIBLE={editorWin.IsVisible}");
-            ok = win.IsVisible && main.IsVisible && trWin.IsVisible && editorWin.IsVisible;
+            var aboutWin = new AboutWindow { Owner = main };
+            aboutWin.Show();
+            await Task.Delay(400);
+            var licenseLines = aboutWin.FindName("LicenseBox") is System.Windows.Controls.TextBox lb
+                ? lb.Text.Split('\n').Length : 0;
+            report.AppendLine($"ABOUT_VISIBLE={aboutWin.IsVisible} GPL_LINES={licenseLines}");
+            ok = win.IsVisible && main.IsVisible && trWin.IsVisible && editorWin.IsVisible
+                 && aboutWin.IsVisible && licenseLines > 600;
             report.AppendLine(ok ? "UICHECK PASS" : "UICHECK FAIL");
         }
         catch (Exception ex)
@@ -535,6 +549,80 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             report.AppendLine("SELFTEST3 ERROR: " + ex);
+        }
+        finally
+        {
+            File.WriteAllText(resultPath, report.ToString());
+            Environment.ExitCode = ok ? 0 : 1;
+            Shutdown(Environment.ExitCode);
+        }
+    }
+
+    private async Task RunSelfTest4Async()
+    {
+        var resultPath = Path.Combine(Path.GetTempPath(), "vss-selftest4-result.txt");
+        var report = new StringBuilder();
+        var ok = false;
+        try
+        {
+            var paths = await EmbeddedRuntime.EnsureExtractedAsync();
+            var temp = Path.Combine(Path.GetTempPath(), "vss-selftest4-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temp);
+            var video = Path.Combine(temp, "sample.mp4");
+            var psi = new ProcessStartInfo(paths.FfmpegPath,
+                $"-hide_banner -loglevel error -y -f lavfi -i testsrc=duration=2:size=320x240:rate=25 -f lavfi -i sine=frequency=440:duration=2 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest \"{video}\"")
+            { UseShellExecute = false, CreateNoWindow = true };
+            using (var proc = Process.Start(psi)!) await proc.WaitForExitAsync();
+            if (!File.Exists(video)) throw new InvalidOperationException("测试视频生成失败");
+
+            var jobs = new List<JobItem>
+            {
+                new()
+                {
+                    Id = 1, FilePath = video, Stage = JobStage.Completed,
+                    ErrorMessage = "含,逗号\"和引号",
+                    SubtitleOverride = new SubtitleOptions { Mode = SubtitleMode.ExternalBurn, ExternalPath = "C:\\sub\\a.srt" },
+                    TranslationOverride = new TranslationOptions { Enabled = true, TargetLanguage = "zh-Hans", Bilingual = true },
+                    ManualTranslations = { [0] = "人工校对译文,含逗号" }
+                }
+            };
+            var manifestPath = Path.Combine(temp, "manifest.json");
+            var reportPath = Path.Combine(temp, "report.csv");
+            JobListSerializer.ExportManifest(jobs, manifestPath);
+            var restored = JobListSerializer.ImportManifest(manifestPath);
+            report.AppendLine($"MANIFEST count={restored.Count} mode={restored[0].SubtitleOverride?.Mode} manual={restored[0].ManualTranslations?[0]}");
+            if (restored.Count != 1 || restored[0].SubtitleOverride?.Mode != SubtitleMode.ExternalBurn ||
+                restored[0].ManualTranslations?[0] != "人工校对译文,含逗号" || restored[0].TranslationOverride?.Bilingual != true)
+                throw new InvalidOperationException("任务清单往返序列化不一致");
+
+            using (var scheduler = new BatchScheduler(paths, new AppSettings()))
+            {
+                var added = scheduler.EnqueueManifest(restored);
+                report.AppendLine($"RESTORE added={added} mode={scheduler.Jobs[0].SubtitleOverride?.Mode} manual={scheduler.Jobs[0].ManualTranslations[0]}");
+                if (added != 1 || scheduler.Jobs[0].SubtitleOverride?.Mode != SubtitleMode.ExternalBurn)
+                    throw new InvalidOperationException("清单恢复到调度器失败");
+            }
+
+            JobListSerializer.ExportReport(jobs, reportPath);
+            var csv = File.ReadAllText(reportPath);
+            var escapedOk = csv.Contains("\"含,逗号\"\"和引号\"", StringComparison.Ordinal);
+            report.AppendLine($"REPORT lines={csv.Split('\n').Length - 2} escaped={escapedOk} has_header={csv.StartsWith("文件名,状态")}");
+            if (!csv.Contains("sample.mp4") || !csv.StartsWith("文件名,状态") || !escapedOk)
+                throw new InvalidOperationException("CSV 报告导出异常");
+
+            var preview = new PreviewWindow(jobs[0], preferOutput: false);
+            preview.Show();
+            await Task.Delay(900);
+            report.AppendLine($"PREVIEW visible={preview.IsVisible} source={preview.FindName("Player") is System.Windows.Controls.MediaElement me && me.Source is not null}");
+            if (!preview.IsVisible) throw new InvalidOperationException("预览窗口未显示");
+            preview.Close();
+
+            report.AppendLine("SELFTEST4 PASS");
+            ok = true;
+        }
+        catch (Exception ex)
+        {
+            report.AppendLine("SELFTEST4 ERROR: " + ex);
         }
         finally
         {
