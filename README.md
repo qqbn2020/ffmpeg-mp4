@@ -6,6 +6,9 @@ Windows 单文件 exe 的视频批量转换 + 字幕处理后压制 + AI 字幕�
 
 - **批量转换**：批量导入文件/文件夹，1~4 路并发，失败隔离、单项重试、暂停/取消，队列自动持久化与启动恢复。
 - **编码与画质**：MP4/MKV（H.264 / H.265）、无损重封装（Remux）、高/均衡/紧凑三档质量、1080p/720p/480p 缩放；NVENC / AMF 硬件编码，不可用时自动回退软件编码。
+- **码率与体积**：固定 CRF，或按目标体积自动算码率（软件编码两遍编码，passlog 自动清理）；编码 preset 可选（veryfast / fast / medium / slow，NVENC 映射 p1/p3/p4/p6，AMF 映射 speed/balanced/quality）。
+- **音轨**：原样复制或转 AAC（96~320 kbps 可选）；可按语言白名单只保留指定音轨（如 `chi,eng`，中文/两位码/三位码均可写），无匹配时回落默认音轨并在日志提示；目标容器不支持复制时自动转 AAC。
+- **元数据与裁剪**：保留原始元数据与章节；按秒裁剪片段（起点/终点），进度与码率按裁剪后时长计算。
 - **字幕**：五种方案——仅提取内嵌字幕、内嵌字幕直压、外挂字幕硬压、外挂字幕软封装、无字幕；文本字幕（SRT/VTT/ASS/SSA，自动识别 UTF-8/GB18030/BIG5/Shift_JIS）与位图字幕（PGS/DVD，走 overlay 直压）；字体/字号/颜色/描边/阴影/位置/边距，抽帧预览。
 - **AI 翻译**：Ollama `/api/chat` 与 OpenAI 兼容 `/chat/completions` 双协议，分批 + JSON 结构化输出、按 id 回填时间码零漂移、SQLite 增量缓存与断点续翻、双语字幕、术语表，译文可人工校对后重新压制。
 - **交付物**：任务清单 JSON 导入/导出、CSV 汇总报告、内置预览播放器、运行日志。
@@ -34,6 +37,7 @@ publish\VideoSubtitleStudio.exe --selftest2     # 字幕解析 / 提取 / 直压
 publish\VideoSubtitleStudio.exe --selftest3     # 配置加密 / 双协议连通 / 分批翻译 / 缓存 / 流水线
 publish\VideoSubtitleStudio.exe --selftest4     # 清单往返 / 调度恢复 / CSV / 预览窗口
 publish\VideoSubtitleStudio.exe --selftest5     # 硬件回退 / 真实 PGS 位图轨（含 1080p→720p）
+publish\VideoSubtitleStudio.exe --selftest6     # 音轨语言过滤/复制 / 元数据章节 / preset / 裁剪 / 目标体积两遍编码
 publish\VideoSubtitleStudio.exe --uicheck       # 各窗口渲染
 publish\VideoSubtitleStudio.exe --startupcheck  # 主窗口启动
 publish\VideoSubtitleStudio.exe --e2etest       # 真实 Ollama 模型端到端（需本机 11434 可用）

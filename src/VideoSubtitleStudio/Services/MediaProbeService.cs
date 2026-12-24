@@ -79,9 +79,26 @@ public sealed class MediaProbeService
                         double.TryParse(sd.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var vs))
                         info.DurationSeconds = vs;
                 }
-                else if (type == "audio" && string.IsNullOrEmpty(info.AudioCodec))
+                else if (type == "audio")
                 {
-                    info.AudioCodec = codec;
+                    var audio = new AudioTrack
+                    {
+                        Index = s.TryGetProperty("index", out var aidx) ? aidx.GetInt32() : 0,
+                        Codec = codec,
+                        Channels = s.TryGetProperty("channels", out var ch) ? ch.GetInt32() : 0
+                    };
+                    if (s.TryGetProperty("bit_rate", out var br) &&
+                        long.TryParse(br.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var brv))
+                        audio.BitRate = brv;
+                    if (s.TryGetProperty("tags", out var atags))
+                    {
+                        if (atags.TryGetProperty("language", out var alang)) audio.Language = alang.GetString() ?? "";
+                        if (atags.TryGetProperty("title", out var atitle)) audio.Title = atitle.GetString() ?? "";
+                    }
+                    if (s.TryGetProperty("disposition", out var adisp) &&
+                        adisp.TryGetProperty("default", out var ad)) audio.IsDefault = ad.GetInt32() != 0;
+                    info.AudioTracks.Add(audio);
+                    if (string.IsNullOrEmpty(info.AudioCodec)) info.AudioCodec = codec;
                 }
                 else if (type == "subtitle")
                 {

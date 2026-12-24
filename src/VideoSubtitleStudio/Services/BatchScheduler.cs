@@ -407,12 +407,19 @@ public sealed class BatchScheduler : IDisposable
 
             Ui(() => job.OutputPath = outputPath);
 
+            var effectiveDuration = ConversionService.EffectiveDuration(job, settings);
+            if (settings.TrimStartSeconds > 0 || settings.TrimEndSeconds > 0)
+            {
+                var endText = settings.TrimEndSeconds > 0 ? $"{settings.TrimEndSeconds:0.##}s" : "结尾";
+                Ui(() => job.AppendLog($"片段裁剪：{settings.TrimStartSeconds:0.##}s → {endText}（输出时长约 {effectiveDuration:0.#}s）"));
+            }
+
             if (settings.OutputFormat == OutputFormat.Remux)
             {
                 var args = ConversionService.BuildArguments(job, settings, outputPath,
                     s => Ui(() => job.AppendLog(s)), workspace: ws, plan: plan);
                 Ui(() => { job.StageNote = "无损重封装"; job.AppendLog("执行无损重封装"); });
-                var result = await _runner.RunAsync(args, info.DurationSeconds,
+                var result = await _runner.RunAsync(args, effectiveDuration,
                     (p, speed, eta) => Ui(() => { job.Progress = p; job.Speed = speed; job.Eta = eta; }),
                     ct, ws?.Path);
                 if (!result.Success)
@@ -424,27 +431,74 @@ public sealed class BatchScheduler : IDisposable
             else
             {
                 var candidates = ConversionService.GetEncoderCandidates(settings);
+                var twoPass = settings.QualityMode == QualityMode.TargetSize;
+                if (twoPass)
+                {
+                    var kbps = ConversionService.ComputeVideoBitrateKbps(settings, job);
+                    Ui(() => job.AppendLog($"目标体积 {settings.TargetSizeMb} MB → 视频码率 {kbps} kbps（两遍编码，使用软件编码器）"));
+                }
                 RunResult? lastResult = null;
                 for (var i = 0; i < candidates.Count; i++)
                 {
                     var encoder = candidates[i];
-                    var args = ConversionService.BuildArguments(job, settings, outputPath,
-                        s => Ui(() => job.AppendLog(s)), encoder, ws, plan);
-                    Ui(() =>
+                    string? passLog = null;
+                    var progressBase = 0.0;
+                    try
                     {
-                        job.StageNote = $"压制中 · {encoder}";
-                        job.Progress = 0;
-                        job.AppendLog($"开始编码：{encoder}");
-                    });
-                    lastResult = await _runner.RunAsync(args, info.DurationSeconds,
-                        (p, speed, eta) => Ui(() => { job.Progress = p; job.Speed = speed; job.Eta = eta; }),
-                        ct, ws?.Path);
-                    if (lastResult.Success) break;
+                        if (twoPass)
+                        {
+                            passLog = Path.Combine(Path.GetTempPath(), "vss-pass-" + Guid.NewGuid().ToString("N"));
+                            var pass1Args = ConversionService.BuildArguments(job, settings, outputPath,
+                                s => Ui(() => job.AppendLog(s)), encoder, ws, plan, pass: 1, passLogPath: passLog);
+                            Ui(() =>
+                            {
+                                job.StageNote = $"两遍编码 1/2 · {encoder}";
+                                job.Progress = 0;
+                                job.AppendLog($"开始第一遍码率分析：{encoder}");
+                            });
+                            var pass1Result = await _runner.RunAsync(pass1Args, effectiveDuration,
+                                (p, speed, eta) => Ui(() => { job.Progress = p * 0.45; job.Speed = speed; job.Eta = eta; }),
+                                ct, ws?.Path);
+                            if (!pass1Result.Success)
+                            {
+                                job.AppendLog(pass1Result.ErrorText);
+                                if (i == candidates.Count - 1)
+                                    throw new InvalidOperationException(MediaProbeService.ClassifyError(pass1Result.ErrorText, "两遍编码第一遍分析失败"));
+                                Ui(() => job.AppendLog($"编码器 {encoder} 不可用，尝试回退到 {candidates[i + 1]}"));
+                                continue;
+                            }
+                            progressBase = 45;
+                        }
 
-                    job.AppendLog(lastResult.ErrorText);
-                    if (i == candidates.Count - 1)
-                        throw new InvalidOperationException(MediaProbeService.ClassifyError(lastResult.ErrorText, "视频编码失败"));
-                    Ui(() => job.AppendLog($"编码器 {encoder} 不可用，尝试回退到 {candidates[i + 1]}"));
+                        var args = ConversionService.BuildArguments(job, settings, outputPath,
+                            s => Ui(() => job.AppendLog(s)), encoder, ws, plan,
+                            pass: twoPass ? 2 : 0, passLogPath: passLog);
+                        var offset = progressBase;
+                        Ui(() =>
+                        {
+                            job.StageNote = (twoPass ? "两遍编码 2/2 · " : "压制中 · ") + encoder;
+                            if (!twoPass) job.Progress = 0;
+                            job.AppendLog($"开始编码：{encoder}");
+                        });
+                        lastResult = await _runner.RunAsync(args, effectiveDuration,
+                            (p, speed, eta) => Ui(() =>
+                            {
+                                job.Progress = offset + p * (100 - offset) / 100;
+                                job.Speed = speed;
+                                job.Eta = eta;
+                            }),
+                            ct, ws?.Path);
+                        if (lastResult.Success) break;
+
+                        job.AppendLog(lastResult.ErrorText);
+                        if (i == candidates.Count - 1)
+                            throw new InvalidOperationException(MediaProbeService.ClassifyError(lastResult.ErrorText, "视频编码失败"));
+                        Ui(() => job.AppendLog($"编码器 {encoder} 不可用，尝试回退到 {candidates[i + 1]}"));
+                    }
+                    finally
+                    {
+                        CleanupPassLog(passLog);
+                    }
                 }
             }
 
@@ -485,6 +539,24 @@ public sealed class BatchScheduler : IDisposable
             ws?.Dispose();
             Ui(() => job.Cts = null);
             _semaphore.Release();
+        }
+    }
+
+    private static void CleanupPassLog(string? passLog)
+    {
+        if (string.IsNullOrEmpty(passLog)) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(passLog);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            foreach (var file in Directory.EnumerateFiles(dir, Path.GetFileName(passLog) + "*"))
+            {
+                try { File.Delete(file); } catch { /* 忽略占用 */ }
+            }
+        }
+        catch
+        {
+            // 清理失败不影响任务结果
         }
     }
 

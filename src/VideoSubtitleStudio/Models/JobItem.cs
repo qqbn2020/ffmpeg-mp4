@@ -35,6 +35,28 @@ public sealed class SubtitleTrack
     }
 }
 
+public sealed class AudioTrack
+{
+    public int Index { get; set; }
+    public string Codec { get; set; } = string.Empty;
+    public string Language { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public int Channels { get; set; }
+    public long BitRate { get; set; }
+    public bool IsDefault { get; set; }
+
+    public string LanguageOrTitle
+    {
+        get
+        {
+            var lang = string.IsNullOrWhiteSpace(Language) ? "未知语言" : Language;
+            return string.IsNullOrWhiteSpace(Title) ? $"{lang} " : $"{lang}/{Title} ";
+        }
+    }
+
+    public string Summary => $"#{Index} {LanguageOrTitle.Trim()} {Codec}" + (Channels > 0 ? $" {Channels}ch" : "");
+}
+
 public sealed class MediaInfo
 {
     public double DurationSeconds { get; set; }
@@ -43,6 +65,7 @@ public sealed class MediaInfo
     public string VideoCodec { get; set; } = string.Empty;
     public string AudioCodec { get; set; } = string.Empty;
     public long FileSizeBytes { get; set; }
+    public List<AudioTrack> AudioTracks { get; set; } = new();
     public List<SubtitleTrack> SubtitleTracks { get; set; } = new();
 }
 
@@ -74,6 +97,12 @@ public sealed class JobItem : INotifyPropertyChanged
             : string.Join(" · ", _mediaInfo.SubtitleTracks.Select((t, i) =>
                 $"#{i + 1} {t.LanguageOrTitle}{(t.IsText ? "文本" : "位图")}"));
 
+    public string AudioSummary => _mediaInfo is null
+        ? "待探测"
+        : _mediaInfo.AudioTracks.Count == 0
+            ? "无音轨"
+            : string.Join(" · ", _mediaInfo.AudioTracks.Select(t => t.Summary));
+
     public MediaInfo? MediaInfo
     {
         get => _mediaInfo;
@@ -85,6 +114,7 @@ public sealed class JobItem : INotifyPropertyChanged
             OnPropertyChanged(nameof(DurationText));
             OnPropertyChanged(nameof(FileSizeText));
             OnPropertyChanged(nameof(SubtitleSummary));
+            OnPropertyChanged(nameof(AudioSummary));
         }
     }
 

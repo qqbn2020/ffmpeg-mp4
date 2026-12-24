@@ -18,6 +18,28 @@ public enum QualityPreset
     Compact
 }
 
+/// <summary>画质模式：固定 CRF，或按目标体积算码率（软件编码两遍）</summary>
+public enum QualityMode
+{
+    Crf,
+    TargetSize
+}
+
+public enum EncoderPreset
+{
+    VeryFast,
+    Fast,
+    Medium,
+    Slow
+}
+
+public enum AudioMode
+{
+    /// <summary>原样复制音轨（不重编码，容器不支持时自动转 AAC）</summary>
+    Copy,
+    Aac
+}
+
 public enum HardwareMode
 {
     Auto,
@@ -44,7 +66,11 @@ public enum CollisionMode
 public sealed class AppSettings
 {
     public OutputFormat OutputFormat { get; set; } = OutputFormat.Mp4H264;
+    public QualityMode QualityMode { get; set; } = QualityMode.Crf;
     public QualityPreset Quality { get; set; } = QualityPreset.Balanced;
+    /// <summary>目标体积（MB），仅 QualityMode = TargetSize 时生效</summary>
+    public int TargetSizeMb { get; set; } = 300;
+    public EncoderPreset Preset { get; set; } = EncoderPreset.Medium;
     public HardwareMode Hardware { get; set; } = HardwareMode.Auto;
     public ResolutionMode Resolution { get; set; } = ResolutionMode.Original;
     public int Concurrency { get; set; } = 2;
@@ -52,6 +78,20 @@ public sealed class AppSettings
     public string FileNameTemplate { get; set; } = "{name}";
     public CollisionMode Collision { get; set; } = CollisionMode.AutoNumber;
     public bool HardwareFallback { get; set; } = true;
+
+    // 音轨
+    public AudioMode AudioMode { get; set; } = AudioMode.Aac;
+    public int AudioBitrateKbps { get; set; } = 192;
+    /// <summary>只保留这些语言的音轨（逗号分隔，如 chi,eng）；留空表示全部保留</summary>
+    public string AudioLanguages { get; set; } = string.Empty;
+
+    // 元数据与裁剪
+    public bool KeepMetadata { get; set; } = true;
+    /// <summary>裁剪起点（秒），0 表示从头</summary>
+    public double TrimStartSeconds { get; set; }
+    /// <summary>裁剪终点（秒），0 表示到结尾</summary>
+    public double TrimEndSeconds { get; set; }
+
     public SubtitleOptions Subtitle { get; set; } = new();
     public TranslationSettings Translation { get; set; } = new();
 
@@ -71,6 +111,8 @@ public sealed class AppSettings
                 if (loaded is not null)
                 {
                     loaded.Concurrency = Math.Clamp(loaded.Concurrency, 1, 4);
+                    loaded.AudioBitrateKbps = Math.Clamp(loaded.AudioBitrateKbps, 64, 512);
+                    loaded.TargetSizeMb = Math.Clamp(loaded.TargetSizeMb, 5, 100000);
                     loaded.Subtitle ??= new SubtitleOptions();
                     loaded.Subtitle.Style ??= new SubtitleStyle();
                     loaded.Translation ??= new TranslationSettings();
