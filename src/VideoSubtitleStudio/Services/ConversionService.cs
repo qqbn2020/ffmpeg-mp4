@@ -117,7 +117,8 @@ public static class ConversionService
     public static List<string> BuildArguments(
         JobItem job, AppSettings settings, string outputPath, Action<string> log,
         string? encoderOverride = null, TempWorkspace? workspace = null, SubtitlePlan? plan = null,
-        int pass = 0, string? passLogPath = null)
+        int pass = 0, string? passLogPath = null,
+        double? sampleStartSeconds = null, double? sampleDurationSeconds = null)
     {
         var input = workspace?.InputPath ?? job.FilePath;
         var args = new List<string> { "-i", input };
@@ -249,7 +250,7 @@ public static class ConversionService
         }
 
         AddMetadataArgs(args, settings);
-        AddTrimArgs(args, settings);
+        AddTrimArgs(args, settings, sampleStartSeconds, sampleDurationSeconds);
         args.Add(outputPath);
         return args;
     }
@@ -402,8 +403,17 @@ public static class ConversionService
         args.Add("-map_chapters"); args.Add("0");
     }
 
-    private static void AddTrimArgs(List<string> args, AppSettings settings)
+    private static void AddTrimArgs(List<string> args, AppSettings settings, double? sampleStart = null, double? sampleDuration = null)
     {
+        // 画质对比取样本时用显式区间覆盖任务里的裁剪设置
+        if (sampleStart.HasValue || sampleDuration.HasValue)
+        {
+            var s = Math.Max(0, sampleStart ?? 0);
+            if (s > 0) { args.Add("-ss"); args.Add(FormatSeconds(s)); }
+            if (sampleDuration is > 0) { args.Add("-t"); args.Add(FormatSeconds(sampleDuration.Value)); }
+            return;
+        }
+
         var start = Math.Max(0, settings.TrimStartSeconds);
         var end = settings.TrimEndSeconds;
         if (start > 0)
@@ -441,3 +451,4 @@ public static class ConversionService
         };
     }
 }
+

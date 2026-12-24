@@ -47,6 +47,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RetryJobCommand = new RelayCommand(p => { if (p is JobItem j) _scheduler?.Retry(j); });
         CancelJobCommand = new RelayCommand(p => { if (p is JobItem j) _scheduler?.CancelJob(j); });
         ViewLogCommand = new RelayCommand(p => { if (p is JobItem j) ShowLog(j); });
+        StartJobCommand = new RelayCommand(p => { if (p is JobItem j) { _scheduler?.StartSingle(j); RefreshSelectionState(); } });
+        HoldJobCommand = new RelayCommand(p => { if (p is JobItem j) { _scheduler?.ToggleHold(j); RefreshSelectionState(); } });
+        SelectAllCommand = new RelayCommand(p => SetSelection(p switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var v) => v,
+            _ => true
+        }));
+        StartSelectedCommand = new RelayCommand(StartSelected, () => SelectedCount > 0);
+        HoldSelectedCommand = new RelayCommand(HoldSelected, () => SelectedCount > 0);
+        RemoveSelectedCommand = new RelayCommand(RemoveSelected, () => SelectedCount > 0);
+        EditSelectedSettingsCommand = new RelayCommand(EditSelectedSettings, () => SelectedCount > 0);
+        CompareJobCommand = new RelayCommand(p => { if (p is JobItem j) OpenCompare(j); });
+        ToggleThemeCommand = new RelayCommand(() =>
+        {
+            ThemeManager.Toggle();
+            _settings.Theme = ThemeManager.Current;
+            _settings.Save();
+            StatusMessage = ThemeManager.Current == "Dark" ? "已切换到深色主题" : "已切换到浅色主题";
+            AppendGlobalLog(StatusMessage);
+        });
+        SetViewCommand = new RelayCommand(p => IsListView = p is string s && s == "list");
         SetStatusFilterCommand = new RelayCommand(p => { if (p is string s) StatusFilter = s; });
         SetStageFilterCommand = new RelayCommand(p => { if (p is string s) StageFilter = s; });
         ClearCompletedCommand = new RelayCommand(() => _scheduler?.ClearCompleted());
@@ -106,6 +128,84 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsRunning => _scheduler?.IsRunning ?? false;
     public bool IsPaused => _scheduler?.IsPaused ?? false;
 
+    /// <summary>关闭窗口时是否最小化到托盘</summary>
+    public bool MinimizeToTray => _settings.MinimizeToTray;
+
+    /// <summary>预计剩余时间：运行中任务的 ETA + 未开始任务按已完成任务的平均耗时推算</summary>
+    public string RemainingText
+    {
+        get
+        {
+            var active = Jobs.Where(j => j.IsActive).Select(j => ParseEta(j.Eta)).Where(v => v.HasValue).Sum(v => v!.Value);
+            var avg = AverageJobSeconds();
+            var pending = Jobs.Count(j => j.Stage == JobStage.Imported && !j.IsHeld);
+            var est = active + (avg.HasValue ? avg.Value * pending : 0);
+            if (est <= 0) return active > 0 ? "剩余 --" : "";
+            var per = Math.Max(1, _settings.Concurrency);
+            return $"剩余 ≈ {FormatSpan(est / per)}";
+        }
+    }
+
+    /// <summary>输出体积汇总：已完成用真实大小，未开始按已完成任务的输出/输入比估算</summary>
+    public string OutputSizeText
+    {
+        get
+        {
+            var done = Jobs.Where(j => j.Stage == JobStage.Completed && File.Exists(j.OutputPath)).ToList();
+            long realSize = 0;
+            foreach (var j in done)
+            {
+                try { realSize += new FileInfo(j.OutputPath).Length; } catch { }
+            }
+            var ratio = 0.0;
+            if (done.Count > 0)
+            {
+                var inSum = done.Sum(j => (double)(j.MediaInfo?.FileSizeBytes ?? 0));
+                if (inSum > 0) ratio = realSize / inSum;
+            }
+            var pendingIn = Jobs.Where(j => j.Stage == JobStage.Imported)
+                .Sum(j => (double)(j.MediaInfo?.FileSizeBytes ?? 0));
+            var estimated = ratio > 0 ? (long)(pendingIn * ratio) : 0;
+            if (realSize == 0 && estimated == 0) return done.Count == 0 && Jobs.Count == 0 ? "" : "输出 --";
+            var parts = new List<string>();
+            if (realSize > 0) parts.Add($"已完成 {FormatSizeStatic(realSize)}");
+            if (estimated > 0) parts.Add($"预计再出 {FormatSizeStatic(estimated)}");
+            return "输出 " + string.Join(" · ", parts);
+        }
+    }
+
+    private double? AverageJobSeconds()
+    {
+        var spans = Jobs.Where(j => j.StartedAt.HasValue && j.FinishedAt.HasValue)
+            .Select(j => (j.FinishedAt!.Value - j.StartedAt!.Value).TotalSeconds)
+            .Where(s => s > 0.5).ToList();
+        return spans.Count == 0 ? null : spans.Average();
+    }
+
+    internal static double? ParseEta(string eta)
+    {
+        if (string.IsNullOrWhiteSpace(eta)) return null;
+        var parts = eta.Split(':');
+        if (parts.Length == 2 && int.TryParse(parts[0], out var m) && int.TryParse(parts[1], out var s))
+            return m * 60 + s;
+        if (parts.Length == 3 && int.TryParse(parts[0], out var h) && int.TryParse(parts[1], out var mm) && int.TryParse(parts[2], out var ss))
+            return h * 3600 + mm * 60 + ss;
+        return null;
+    }
+
+    internal static string FormatSpan(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours} 小时 {t.Minutes} 分" : t.TotalMinutes >= 1 ? $"{t.Minutes} 分 {t.Seconds} 秒" : $"{t.Seconds} 秒";
+    }
+
+    internal static string FormatSizeStatic(long bytes) => bytes switch
+    {
+        >= 1L << 30 => $"{bytes / 1024.0 / 1024 / 1024:F2} GB",
+        >= 1L << 20 => $"{bytes / 1024.0 / 1024:F1} MB",
+        _ => $"{bytes / 1024.0:F0} KB"
+    };
+
     public RelayCommand AddFilesCommand { get; }
     public RelayCommand AddFolderCommand { get; }
     public RelayCommand StartCommand { get; }
@@ -132,9 +232,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand ImportManifestCommand { get; }
     public RelayCommand ExportManifestCommand { get; }
     public RelayCommand ExportReportCommand { get; }
+    public RelayCommand StartJobCommand { get; }
+    public RelayCommand HoldJobCommand { get; }
+    public RelayCommand SelectAllCommand { get; }
+    public RelayCommand StartSelectedCommand { get; }
+    public RelayCommand HoldSelectedCommand { get; }
+    public RelayCommand RemoveSelectedCommand { get; }
+    public RelayCommand EditSelectedSettingsCommand { get; }
+    public RelayCommand CompareJobCommand { get; }
+    public RelayCommand ToggleThemeCommand { get; }
+    public RelayCommand SetViewCommand { get; }
 
     public async Task InitializeAsync()
     {
+        ThemeManager.Apply(_settings.Theme);
         try
         {
             var progress = new Progress<string>(msg =>
@@ -209,18 +320,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             var updated = window.Result;
             updated.Save();
-            _settings.OutputFormat = updated.OutputFormat;
-            _settings.Quality = updated.Quality;
-            _settings.Hardware = updated.Hardware;
-            _settings.Resolution = updated.Resolution;
-            _settings.Concurrency = updated.Concurrency;
-            _settings.OutputDirectory = updated.OutputDirectory;
-            _settings.FileNameTemplate = updated.FileNameTemplate;
-            _settings.Collision = updated.Collision;
-            _settings.HardwareFallback = updated.HardwareFallback;
-            _settings.Subtitle = updated.Subtitle;
-            _settings.Translation = updated.Translation;
+            // 整体同步，避免新增字段（画质模式/目标体积/preset/音轨/裁剪/主题等）保存后内存仍是旧值
+            _settings.CopyFrom(updated);
             _scheduler?.UpdateConcurrency(updated.Concurrency);
+            ThemeManager.Apply(_settings.Theme);
             StatusMessage = "全局设置已保存，将应用于之后开始的任务";
             AppendGlobalLog(StatusMessage);
         }
@@ -281,18 +384,32 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void EditJobSettings(JobItem job)
+    private void EditJobSettings(JobItem job) => EditSettingsFor(new List<JobItem> { job }, job);
+
+    private void EditSelectedSettings()
     {
-        var initial = (job.SettingsOverride ?? _settings).Clone();
-        var window = new SettingsWindow(initial, $"单任务转换设置 · {job.FileName}", jobMode: true)
+        var selected = SelectedJobs().ToList();
+        if (selected.Count == 0) return;
+        EditSettingsFor(selected, selected[0]);
+    }
+
+    private void EditSettingsFor(List<JobItem> targets, JobItem primary)
+    {
+        var initial = (primary.SettingsOverride ?? _settings).Clone();
+        var title = targets.Count == 1
+            ? $"单任务转换设置 · {primary.FileName}"
+            : $"批量转换设置 · {targets.Count} 个任务";
+        var window = new SettingsWindow(initial, title, jobMode: true, batchCount: targets.Count)
         {
             Owner = Application.Current.MainWindow
         };
         if (window.ShowDialog() != true) return;
 
         var applied = 0;
+        var seen = new HashSet<JobItem>();
         void Apply(JobItem target)
         {
+            if (!seen.Add(target)) return;
             target.SettingsOverride = window.UseGlobalRequested ? null : window.Result.Clone();
             target.AppendLog(window.UseGlobalRequested
                 ? "已切换为跟随全局转换设置"
@@ -300,19 +417,107 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             applied++;
         }
 
-        Apply(job);
+        foreach (var t in targets) Apply(t);
         if (window.ApplyToAll)
         {
-            foreach (var other in _scheduler?.Jobs.Where(j => j != job && j.Stage == JobStage.Imported).ToList()
+            foreach (var other in _scheduler?.Jobs.Where(j => j.Stage == JobStage.Imported).ToList()
                                  ?? new List<JobItem>())
                 Apply(other);
         }
 
         StatusMessage = window.UseGlobalRequested
-            ? $"{job.FileName} 已恢复跟随全局转换设置"
-            : $"{job.FileName} 已应用独立转换设置：{job.SettingsSummary}" +
-              (applied > 1 ? $"（同时应用到 {applied - 1} 个待处理任务）" : "");
+            ? (applied > 1 ? $"{applied} 个任务已恢复跟随全局转换设置" : $"{primary.FileName} 已恢复跟随全局转换设置")
+            : (applied > 1
+                ? $"{applied} 个任务已应用独立转换设置：{primary.SettingsSummary}"
+                : $"{primary.FileName} 已应用独立转换设置：{primary.SettingsSummary}") +
+              (window.ApplyToAll && applied > targets.Count ? $"（含其它未开始任务，共 {applied} 个）" : "");
         AppendGlobalLog(StatusMessage);
+        RefreshSelectionState();
+    }
+
+    public void MoveJob(string sourcePath, string? targetPath, bool below)
+    {
+        if (_scheduler is null || string.IsNullOrEmpty(targetPath) ||
+            string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase)) return;
+        var jobs = _scheduler.Jobs;
+        var src = jobs.FirstOrDefault(j => string.Equals(j.FilePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        var dst = jobs.FirstOrDefault(j => string.Equals(j.FilePath, targetPath, StringComparison.OrdinalIgnoreCase));
+        if (src is null || dst is null) return;
+        var from = jobs.IndexOf(src);
+        var to = jobs.IndexOf(dst);
+        if (below) to++;
+        if (from < to) to--;
+        to = Math.Clamp(to, 0, jobs.Count - 1);
+        if (from == to) return;
+        jobs.Move(from, to);
+        StatusMessage = $"已调整任务顺序：{src.FileName} 现在第 {to + 1} 位";
+        AppendGlobalLog(StatusMessage);
+    }
+
+    public IEnumerable<JobItem> SelectedJobs() => Jobs.Where(j => j.IsSelected);
+
+    public int SelectedCount => Jobs.Count(j => j.IsSelected);
+
+    public bool HasSelection => SelectedCount > 0;
+
+    public string SelectionText => SelectedCount == 0 ? "未选中任务" : $"已选 {SelectedCount} 个";
+
+    private bool _isListView;
+    public bool IsListView
+    {
+        get => _isListView;
+        set { if (Set(ref _isListView, value)) OnPropertyChanged(nameof(IsCardView)); }
+    }
+
+    public bool IsCardView => !_isListView;
+
+    public void RefreshSelectionState()
+    {
+        OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(SelectionText));
+        foreach (var cmd in new[] { StartSelectedCommand, HoldSelectedCommand, RemoveSelectedCommand, EditSelectedSettingsCommand })
+            cmd.RaiseCanExecuteChanged();
+    }
+
+    public void SetSelection(bool select)
+    {
+        // 只对当前筛选出来、还没完成的任务生效，避免误选已完成项
+        foreach (var job in FilteredJobs?.Cast<JobItem>().ToList() ?? Jobs.ToList())
+            job.IsSelected = select && !job.IsFinished;
+        RefreshSelectionState();
+    }
+
+    public void StartSelected()
+    {
+        foreach (var job in SelectedJobs().ToList())
+            _scheduler?.StartSingle(job);
+        RefreshSelectionState();
+    }
+
+    public void HoldSelected()
+    {
+        var list = SelectedJobs().ToList();
+        foreach (var job in list) _scheduler?.ToggleHold(job);
+        RefreshSelectionState();
+    }
+
+    public void RemoveSelected()
+    {
+        foreach (var job in SelectedJobs().ToList()) _scheduler?.Remove(job);
+        RefreshSelectionState();
+    }
+
+    private void OpenCompare(JobItem job)
+    {
+        if (_paths is null) return;
+        if (!File.Exists(job.FilePath))
+        {
+            StatusMessage = "源文件不存在，无法对比。";
+            return;
+        }
+        var settings = job.SettingsOverride ?? _settings;
+        new CompareWindow(job, settings, _paths) { Owner = Application.Current.MainWindow }.ShowDialog();
     }
 
     private void Proofread(JobItem job)
@@ -440,6 +645,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(OverallProgress));
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(IsPaused));
+        OnPropertyChanged(nameof(RemainingText));
+        OnPropertyChanged(nameof(OutputSizeText));
+        if (SelectedCount > 0) RefreshSelectionState();
         RefreshCommands();
     }
 

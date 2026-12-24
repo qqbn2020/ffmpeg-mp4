@@ -2,19 +2,25 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="任务日志" Width="640" Height="420" WindowStartupLocation="CenterOwner"
-        Background="{StaticResource Bg}" FontFamily="Microsoft YaHei UI" FontSize="12">
+        Background="{DynamicResource Bg}" FontFamily="Microsoft YaHei UI" FontSize="12">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <TextBlock x:Name="TitleText" FontSize="14" Foreground="{StaticResource Text}" Margin="0,0,0,10"/>
+        <TextBlock x:Name="TitleText" FontSize="14" Foreground="{DynamicResource Text}" Margin="0,0,0,10"/>
         <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
                  HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11"
-                 Background="{StaticResource Surface}" Foreground="{StaticResource Text}"
-                 BorderBrush="{StaticResource Border}" Padding="10" TextWrapping="NoWrap"/>
-        <Button Grid.Row="2" Content="复制全部" Style="{StaticResource FlatButton}"
-                HorizontalAlignment="Right" Width="90" Margin="0,10,0,0" Click="Copy_Click"/>
+                 Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}"
+                 BorderBrush="{DynamicResource Border}" Padding="10" TextWrapping="NoWrap"/>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <TextBlock x:Name="HelpText" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11"
+                       Foreground="{DynamicResource SubText}"/>
+            <Button Content="搜索此错误" Style="{StaticResource FlatButton}" Padding="10,4" Margin="0,0,8,0"
+                    ToolTip="用默认浏览器搜一下日志里最后一处报错" Click="SearchError_Click"/>
+            <Button Content="复制全部" Style="{StaticResource FlatButton}" Width="90" Click="Copy_Click"/>
+        </StackPanel>
     </Grid>
 </Window>
+

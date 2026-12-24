@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using VideoSubtitleStudio.Models;
+using VideoSubtitleStudio.Services;
 using WinForms = System.Windows.Forms;
 
 namespace VideoSubtitleStudio;
@@ -18,7 +19,7 @@ public partial class SettingsWindow : Window
 
     private readonly bool _jobMode;
 
-    public SettingsWindow(AppSettings initial, string? title = null, bool jobMode = false)
+    public SettingsWindow(AppSettings initial, string? title = null, bool jobMode = false, int batchCount = 1)
     {
         InitializeComponent();
         Result = initial;
@@ -26,10 +27,17 @@ public partial class SettingsWindow : Window
         if (!string.IsNullOrWhiteSpace(title)) Title = title;
         if (jobMode)
         {
-            HeaderText.Text = "单任务转换设置";
+            HeaderText.Text = batchCount > 1 ? $"批量转换设置（{batchCount} 个任务）" : "单任务转换设置";
+            JobModeHint.Text = batchCount > 1
+                ? "这些设置会应用到选中的每个任务，之后还可以单独调整某一个；不影响全局配置。"
+                : "这里的设置只对当前这个视频生效，不影响全局配置；字幕方案与翻译请在卡片上的「本任务字幕」里设置。";
             JobModeHint.Visibility = Visibility.Visible;
             UseGlobalButton.Visibility = Visibility.Visible;
             ApplyToAllCheck.Visibility = Visibility.Visible;
+            OutputHint.Text = batchCount > 1
+                ? "输出目录与文件名模板同样按任务生效（每个任务都会用到这份设置）"
+                : "输出目录与文件名模板只对当前任务生效，可单独改这一个视频的名字";
+            OutputHint.Visibility = Visibility.Visible;
         }
         FormatCombo.ItemsSource = new[]
         {
@@ -45,7 +53,105 @@ public partial class SettingsWindow : Window
         AudioBitrateCombo.ItemsSource = new[] { "96 kbps", "128 kbps", "192 kbps", "256 kbps", "320 kbps" };
         ConcurrencyCombo.ItemsSource = new[] { "1 路", "2 路", "3 路", "4 路" };
         CollisionCombo.ItemsSource = new[] { "自动编号", "覆盖同名", "跳过同名" };
+        ThemeCombo.ItemsSource = new[] { "浅色（默认）", "深色" };
 
+        BindValues(initial);
+        ReloadProfiles();
+        Loaded += async (_, _) => await LoadCapabilitiesAsync();
+    }
+
+    private async Task LoadCapabilitiesAsync()
+    {
+        try
+        {
+            var paths = EmbeddedRuntime.Current ?? await EmbeddedRuntime.EnsureExtractedAsync();
+            var probes = await EncoderCapabilities.ProbeAsync(paths);
+            CapabilityText.Text = EncoderCapabilities.Describe(probes);
+        }
+        catch (Exception ex)
+        {
+            CapabilityText.Text = "无法探测硬件编码器：" + ex.Message;
+        }
+    }
+
+    private void BrowseEngine_Click(object sender, RoutedEventArgs e)
+    {
+        using var dlg = new WinForms.FolderBrowserDialog { Description = "选择包含 ffmpeg.exe / ffprobe.exe 的目录" };
+        if (dlg.ShowDialog() == WinForms.DialogResult.OK)
+            EngineDirBox.Text = dlg.SelectedPath;
+    }
+
+    private List<ConversionPreset> _profiles = new();
+
+    private void ReloadProfiles(string? selectName = null)
+    {
+        _profiles = PresetStore.Load();
+        ProfileCombo.ItemsSource = _profiles.Select(p => p.Name).ToList();
+        if (selectName is not null)
+        {
+            var idx = _profiles.FindIndex(p => string.Equals(p.Name, selectName, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) ProfileCombo.SelectedIndex = idx;
+        }
+    }
+
+    private void Profile_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (ProfileCombo.SelectedIndex < 0 || ProfileCombo.SelectedIndex >= _profiles.Count) return;
+        var preset = _profiles[ProfileCombo.SelectedIndex];
+        ApplyConversionOnly(preset.Settings);
+        ProfileNameBox.Text = preset.Name;
+    }
+
+    /// <summary>只套用与画质/格式相关的参数，不动输出目录、命名模板、并发与完成后动作</summary>
+    private void ApplyConversionOnly(AppSettings s)
+    {
+        FormatCombo.SelectedIndex = (int)s.OutputFormat;
+        QualityModeCombo.SelectedIndex = (int)s.QualityMode;
+        QualityCombo.SelectedIndex = (int)s.Quality;
+        PresetCombo.SelectedIndex = (int)s.Preset;
+        HardwareCombo.SelectedIndex = (int)s.Hardware;
+        ResolutionCombo.SelectedIndex = (int)s.Resolution;
+        AudioModeCombo.SelectedIndex = (int)s.AudioMode;
+        AudioBitrateCombo.SelectedIndex = BitrateToIndex(s.AudioBitrateKbps);
+        AudioLangBox.Text = s.AudioLanguages;
+        KeepMetaCheck.IsChecked = s.KeepMetadata;
+        TargetSizeBox.Text = s.TargetSizeMb.ToString(CultureInfo.InvariantCulture);
+        TrimStartBox.Text = s.TrimStartSeconds > 0 ? s.TrimStartSeconds.ToString("0.###", CultureInfo.InvariantCulture) : "";
+        TrimEndBox.Text = s.TrimEndSeconds > 0 ? s.TrimEndSeconds.ToString("0.###", CultureInfo.InvariantCulture) : "";
+        UpdateQualityEnableState();
+        UpdateAudioEnableState();
+    }
+
+    private void SaveProfile_Click(object sender, RoutedEventArgs e)
+    {
+        var name = ProfileNameBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            MessageBox.Show(this, "请先在「预设名」输入框里填一个名字。", "保存预设", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var snapshot = new AppSettings();
+        Collect(snapshot);
+        PresetStore.AddOrReplace(name, snapshot, out _profiles);
+        ReloadProfiles(name);
+    }
+
+    private void DeleteProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (ProfileCombo.SelectedIndex < 0 || ProfileCombo.SelectedIndex >= _profiles.Count) return;
+        var preset = _profiles[ProfileCombo.SelectedIndex];
+        if (preset.BuiltIn)
+        {
+            MessageBox.Show(this, "内置预设不可删除。", "删除预设", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        PresetStore.Remove(preset.Name, out _profiles);
+        ProfileNameBox.Text = string.Empty;
+        ReloadProfiles();
+    }
+
+    private void BindValues(AppSettings initial)
+    {
         FormatCombo.SelectedIndex = (int)initial.OutputFormat;
         QualityModeCombo.SelectedIndex = (int)initial.QualityMode;
         QualityCombo.SelectedIndex = (int)initial.Quality;
@@ -69,6 +175,9 @@ public partial class SettingsWindow : Window
         RevealEachOutputCheck.IsChecked = initial.RevealEachOutput;
         WebhookCheck.IsChecked = initial.WebhookEnabled;
         WebhookBox.Text = initial.WebhookUrl;
+        ThemeCombo.SelectedIndex = string.Equals(initial.Theme, "Dark", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        MinimizeToTrayCheck.IsChecked = initial.MinimizeToTray;
+        EngineDirBox.Text = initial.FfmpegDirectory;
 
         UpdateQualityEnableState();
         UpdateAudioEnableState();
@@ -142,6 +251,15 @@ public partial class SettingsWindow : Window
 
     private void Ok_Click(object sender, RoutedEventArgs e)
     {
+        Collect(Result);
+        ApplyToAll = ApplyToAllCheck.IsChecked == true;
+        DialogResult = true;
+        Close();
+    }
+
+    private void Collect(AppSettings target)
+    {
+        var Result = target;
         Result.OutputFormat = (OutputFormat)FormatCombo.SelectedIndex;
         Result.QualityMode = (QualityMode)Math.Max(0, QualityModeCombo.SelectedIndex);
         Result.Quality = (QualityPreset)Math.Max(0, QualityCombo.SelectedIndex);
@@ -169,9 +287,9 @@ public partial class SettingsWindow : Window
         Result.RevealEachOutput = RevealEachOutputCheck.IsChecked == true;
         Result.WebhookEnabled = WebhookCheck.IsChecked == true;
         Result.WebhookUrl = WebhookBox.Text.Trim();
-        ApplyToAll = ApplyToAllCheck.IsChecked == true;
-        DialogResult = true;
-        Close();
+        Result.Theme = ThemeCombo.SelectedIndex == 1 ? "Dark" : "Light";
+        Result.MinimizeToTray = MinimizeToTrayCheck.IsChecked == true;
+        Result.FfmpegDirectory = EngineDirBox.Text.Trim();
     }
 
     private static double ParseSeconds(string raw)

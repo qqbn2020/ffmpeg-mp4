@@ -28,6 +28,7 @@ public sealed class BatchScheduler : IDisposable
     private int _nextId;
     private bool _dispatching;
     private volatile bool _pauseRequested;
+    private volatile JobItem? _priorityJob;
     private bool _batchHadWork;
     private bool _batchFinishedNotified;
 
@@ -167,6 +168,43 @@ public sealed class BatchScheduler : IDisposable
         if (!_dispatching) Start();
     }
 
+    /// <summary>只启动这一个任务：排队中的其它任务不会被一起跑</summary>
+    public void StartSingle(JobItem job)
+    {
+        Ui(() =>
+        {
+            if (job.IsFinished)
+            {
+                job.Progress = 0;
+                job.Speed = string.Empty;
+                job.Eta = string.Empty;
+                job.ErrorMessage = string.Empty;
+                job.FinishedAt = null;
+            }
+            job.Stage = JobStage.Imported;
+            job.IsHeld = false;
+            job.StageNote = "已单独启动";
+            job.AppendLog("单独启动此任务");
+        });
+        _priorityJob = job;
+        if (!_dispatching) Start();
+        StatusChanged?.Invoke(this, $"已单独启动：{job.FileName}");
+    }
+
+    /// <summary>挂起/恢复排队中的任务（不参与派发）</summary>
+    public void ToggleHold(JobItem job)
+    {
+        var held = !job.IsHeld;
+        Ui(() =>
+        {
+            job.IsHeld = held;
+            job.StageNote = held ? "已挂起，不参与派发" : "已恢复排队";
+            job.AppendLog(held ? "挂起此任务" : "恢复此任务");
+        });
+        if (!held && _priorityJob is null) _priorityJob = job;
+        StatusChanged?.Invoke(this, $"{(held ? "已挂起" : "已恢复")}：{job.FileName}");
+    }
+
     public void RetryFailed()
     {
         foreach (var job in Jobs.Where(j => j.IsFailed).ToList()) Retry(job);
@@ -226,7 +264,15 @@ public sealed class BatchScheduler : IDisposable
 
                 await _semaphore.WaitAsync(_masterCts.Token);
                 JobItem? next = null;
-                Ui(() => next = Jobs.FirstOrDefault(j => j.Stage == JobStage.Imported));
+                Ui(() =>
+                {
+                    // 单任务启动优先；挂起的任务不参与派发
+                    var priority = _priorityJob;
+                    next = priority is { Stage: JobStage.Imported }
+                        ? priority
+                        : Jobs.FirstOrDefault(j => j.Stage == JobStage.Imported && !j.IsHeld);
+                    if (next is not null && ReferenceEquals(next, priority)) _priorityJob = null;
+                });
                 if (next is null)
                 {
                     _semaphore.Release();
@@ -236,7 +282,7 @@ public sealed class BatchScheduler : IDisposable
                     continue;
                 }
 
-                Ui(() => { next.Stage = JobStage.Probing; next.StageNote = "探测媒体信息"; next.ErrorMessage = string.Empty; });
+                Ui(() => { next.Stage = JobStage.Probing; next.StageNote = "探测媒体信息"; next.ErrorMessage = string.Empty; next.StartedAt = DateTime.Now; });
                 _batchHadWork = true;
                 _ = ExecuteJobAsync(next);
             }

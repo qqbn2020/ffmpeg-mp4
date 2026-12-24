@@ -129,6 +129,8 @@ public sealed class JobItem : INotifyPropertyChanged
             OnPropertyChanged(nameof(IsActive));
             OnPropertyChanged(nameof(IsFinished));
             OnPropertyChanged(nameof(IsFailed));
+            OnPropertyChanged(nameof(CanStartSingle));
+            OnPropertyChanged(nameof(CanHold));
         }
     }
 
@@ -169,6 +171,36 @@ public sealed class JobItem : INotifyPropertyChanged
     }
 
     public StringBuilder Log { get; } = new();
+
+    private bool _isSelected;
+    /// <summary>列表/卡片上的勾选状态，供「对选中」批量操作使用</summary>
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set { if (_isSelected == value) return; _isSelected = value; OnPropertyChanged(); }
+    }
+
+    private bool _isHeld;
+    /// <summary>已挂起：排队中但不参与派发（单任务暂停）</summary>
+    public bool IsHeld
+    {
+        get => _isHeld;
+        set
+        {
+            if (_isHeld == value) return;
+            _isHeld = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HoldLabel));
+        }
+    }
+
+    public string HoldLabel => _isHeld ? "恢复" : "挂起";
+
+    /// <summary>可单独开始：未开始、未挂起、未完成</summary>
+    public bool CanStartSingle => Stage == JobStage.Imported && !_isHeld;
+
+    /// <summary>可挂起/恢复（只对还在排队的任务有意义）</summary>
+    public bool CanHold => Stage == JobStage.Imported;
     private AppSettings? _settingsOverride;
     public AppSettings? SettingsOverride
     {
@@ -179,34 +211,69 @@ public sealed class JobItem : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasOwnSettings));
             OnPropertyChanged(nameof(SettingsSummary));
+            OnPropertyChanged(nameof(SettingsDetail));
         }
     }
 
     /// <summary>该任务是否有独立的转换设置（否则跟随全局）</summary>
     public bool HasOwnSettings => _settingsOverride is not null;
 
-    /// <summary>任务卡片上的转换设置摘要</summary>
+    /// <summary>任务卡片上的短摘要（芯片用，过长会撑破卡片，详情见 SettingsDetail）</summary>
     public string SettingsSummary
     {
         get
         {
             var s = _settingsOverride;
-            if (s is null) return "转换：跟随全局";
+            if (s is null) return "转换：全局";
+            var format = s.OutputFormat switch
+            {
+                OutputFormat.Mp4H264 => "MP4",
+                OutputFormat.Mp4H265 => "MP4/265",
+                OutputFormat.MkvH264 => "MKV",
+                OutputFormat.MkvH265 => "MKV/265",
+                _ => "重封装"
+            };
+            var quality = s.QualityMode == QualityMode.TargetSize ? $"{s.TargetSizeMb}MB" : s.Quality switch
+            {
+                QualityPreset.High => "CRF20",
+                QualityPreset.Compact => "CRF26",
+                _ => "CRF23"
+            };
+            var resolution = s.Resolution switch
+            {
+                ResolutionMode.P1080 => "1080p",
+                ResolutionMode.P720 => "720p",
+                ResolutionMode.P480 => "480p",
+                _ => "原尺寸"
+            };
+            var extra = s.TrimStartSeconds > 0 || s.TrimEndSeconds > 0 ? " · 裁剪"
+                : string.IsNullOrWhiteSpace(s.AudioLanguages) ? "" : " · 选轨";
+            return $"转换：{format} · {resolution} · {quality}{extra}";
+        }
+    }
+
+    /// <summary>任务卡片 ToolTip 用的完整转换参数说明</summary>
+    public string SettingsDetail
+    {
+        get
+        {
+            var s = _settingsOverride;
+            if (s is null) return "转换设置：跟随全局配置";
             var format = s.OutputFormat switch
             {
                 OutputFormat.Mp4H264 => "MP4/H.264",
                 OutputFormat.Mp4H265 => "MP4/H.265",
                 OutputFormat.MkvH264 => "MKV/H.264",
                 OutputFormat.MkvH265 => "MKV/H.265",
-                _ => "重封装"
+                _ => "无损重封装"
             };
             var quality = s.QualityMode == QualityMode.TargetSize
-                ? $"{s.TargetSizeMb}MB"
+                ? $"目标体积 {s.TargetSizeMb}MB"
                 : s.Quality switch
                 {
-                    QualityPreset.High => "CRF20",
-                    QualityPreset.Compact => "CRF26",
-                    _ => "CRF23"
+                    QualityPreset.High => "CRF20（高）",
+                    QualityPreset.Compact => "CRF26（紧凑）",
+                    _ => "CRF23（均衡）"
                 };
             var resolution = s.Resolution switch
             {
@@ -216,11 +283,12 @@ public sealed class JobItem : INotifyPropertyChanged
                 _ => "原分辨率"
             };
             var audio = s.AudioMode == AudioMode.Copy ? "音轨复制" : $"AAC {s.AudioBitrateKbps}k";
-            var lang = string.IsNullOrWhiteSpace(s.AudioLanguages) ? "" : $" · {s.AudioLanguages}";
+            var lang = string.IsNullOrWhiteSpace(s.AudioLanguages) ? "全部音轨" : $"仅 {s.AudioLanguages}";
             var trim = s.TrimStartSeconds > 0 || s.TrimEndSeconds > 0
-                ? $" · 裁剪 {s.TrimStartSeconds:0.#}s-{(s.TrimEndSeconds > 0 ? s.TrimEndSeconds.ToString("0.#") : "尾")}"
+                ? $"\n裁剪 {s.TrimStartSeconds:0.#}s - {(s.TrimEndSeconds > 0 ? s.TrimEndSeconds.ToString("0.#") + "s" : "结尾")}"
                 : "";
-            return $"转换：{format} · {quality} · {resolution} · {audio}{lang}{trim}";
+            var output = string.IsNullOrWhiteSpace(s.OutputDirectory) ? "与原文件同目录" : s.OutputDirectory;
+            return $"该任务独立转换设置\n格式 {format} · {quality}\n分辨率 {resolution}\n音频 {audio} · {lang}{trim}\n输出 {output} · 命名 {s.FileNameTemplate}";
         }
     }
     private SubtitleOptions? _subtitleOverride;
@@ -273,6 +341,7 @@ public sealed class JobItem : INotifyPropertyChanged
     }
     public CancellationTokenSource? Cts { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public DateTime? StartedAt { get; set; }
     public DateTime? FinishedAt { get; set; }
 
     public bool IsActive => Stage is JobStage.Probing or JobStage.Subtitles or JobStage.Translating or JobStage.Encoding;

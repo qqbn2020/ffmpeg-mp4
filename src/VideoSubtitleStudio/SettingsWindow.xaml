@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="全局设置" Width="520" Height="700" MinWidth="480" MinHeight="480"
         ResizeMode="CanResize"
-        WindowStartupLocation="CenterOwner" Background="{StaticResource Bg}"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Bg}"
         FontFamily="Microsoft YaHei UI" FontSize="12">
     <Grid Margin="20">
         <Grid.RowDefinitions>
@@ -12,17 +12,33 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock x:Name="HeaderText" Text="默认转换配置" FontSize="15" Foreground="{StaticResource Text}" Margin="0,0,0,6"/>
-            <TextBlock x:Name="JobModeHint" Visibility="Collapsed" FontSize="11" Foreground="{StaticResource SubText}"
+            <TextBlock x:Name="HeaderText" Text="默认转换配置" FontSize="15" Foreground="{DynamicResource Text}" Margin="0,0,0,6"/>
+            <TextBlock x:Name="JobModeHint" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource SubText}"
                        Margin="0,0,0,8" TextWrapping="Wrap"
                        Text="这里的设置只对当前这个视频生效，不影响全局配置；字幕方案与翻译请在「字幕/翻译」里单独设置。"/>
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
             <StackPanel>
-                <TextBlock Text="输出格式" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="预设（一键套用格式/画质/分辨率/音轨，输出目录与命名不受影响）" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="130"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="ProfileCombo" Height="30" ToolTip="选择预设后立即套用到下面的参数"
+                              SelectionChanged="Profile_Changed"/>
+                    <TextBox x:Name="ProfileNameBox" Grid.Column="1" Height="30" Margin="6,0,0,0" Padding="6,0"
+                             VerticalContentAlignment="Center" ToolTip="输入名称后点「另存为」保存当前参数为预设"/>
+                    <Button Grid.Column="2" Content="另存为" Style="{StaticResource FlatButton}" Margin="6,0,0,0" Padding="10,4" Click="SaveProfile_Click"/>
+                    <Button Grid.Column="3" Content="删除" Style="{StaticResource FlatButton}" Margin="6,0,0,0" Padding="10,4" Click="DeleteProfile_Click"/>
+                </Grid>
+
+                <TextBlock Text="输出格式" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FormatCombo" Height="30" Margin="0,0,0,10"/>
 
-                <TextBlock Text="画质控制方式" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="画质控制方式" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="QualityModeCombo" Height="30" Margin="0,0,0,6" SelectionChanged="QualityMode_Changed"/>
                 <ComboBox x:Name="QualityCombo" Height="30" Margin="0,0,0,6"/>
                 <Grid Margin="0,0,0,10">
@@ -31,25 +47,27 @@
                         <ColumnDefinition Width="90"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="目标体积" VerticalAlignment="Center" Foreground="{StaticResource SubText}"/>
+                    <TextBlock Text="目标体积" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/>
                     <TextBox x:Name="TargetSizeBox" Grid.Column="1" Height="30" Margin="8,0,6,0"
                              VerticalContentAlignment="Center" Padding="6,0"/>
                     <TextBlock Grid.Column="2" Text="MB（仅「按目标体积」生效，走两遍编码）"
-                               VerticalAlignment="Center" Foreground="{StaticResource SubText}"/>
+                               VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/>
                 </Grid>
 
-                <TextBlock Text="编码速度 preset（越快体积越大）" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="编码速度 preset（越快体积越大）" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="PresetCombo" Height="30" Margin="0,0,0,10"/>
 
-                <TextBlock Text="硬件加速" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="硬件加速" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="HardwareCombo" Height="30" Margin="0,0,0,10"/>
-                <CheckBox x:Name="FallbackCheck" Content="硬件编码不可用时自动回退软件编码" Margin="0,0,0,10" Foreground="{StaticResource Text}"/>
+                <CheckBox x:Name="FallbackCheck" Content="硬件编码不可用时自动回退软件编码" Margin="0,0,0,6" Foreground="{DynamicResource Text}"/>
+                <TextBlock x:Name="CapabilityText" FontSize="11" Foreground="{DynamicResource Accent}" TextWrapping="Wrap"
+                           Margin="0,0,0,10" Text="正在探测本机硬件编码器…"/>
 
-                <TextBlock Text="分辨率" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="分辨率" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="ResolutionCombo" Height="30" Margin="0,0,0,12"/>
 
-                <TextBlock Text="音轨" FontSize="13" Foreground="{StaticResource Text}" Margin="0,0,0,6"/>
-                <TextBlock Text="音频处理" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="音轨" FontSize="13" Foreground="{DynamicResource Text}" Margin="0,0,0,6"/>
+                <TextBlock Text="音频处理" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -59,14 +77,14 @@
                     <ComboBox x:Name="AudioBitrateCombo" Grid.Column="1" Height="30" Margin="6,0,0,0"/>
                 </Grid>
                 <TextBlock Text="只保留指定语言音轨（逗号分隔，如 chi,eng；留空=全部）"
-                           Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                           Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <TextBox x:Name="AudioLangBox" Height="30" Margin="0,0,0,12"
                          VerticalContentAlignment="Center" Padding="6,0" ToolTip="支持 chi/zh/中文、eng/en、jpn/ja、kor/ko 等写法"/>
 
-                <TextBlock Text="元数据与裁剪" FontSize="13" Foreground="{StaticResource Text}" Margin="0,0,0,6"/>
-                <CheckBox x:Name="KeepMetaCheck" Content="保留原始元数据与章节信息" Margin="0,0,0,8" Foreground="{StaticResource Text}"/>
+                <TextBlock Text="元数据与裁剪" FontSize="13" Foreground="{DynamicResource Text}" Margin="0,0,0,6"/>
+                <CheckBox x:Name="KeepMetaCheck" Content="保留原始元数据与章节信息" Margin="0,0,0,8" Foreground="{DynamicResource Text}"/>
                 <TextBlock Text="片段裁剪（秒，留空或 0 表示不裁剪；裁剪后进度按裁剪时长显示）"
-                           Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                           Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -75,18 +93,20 @@
                         <ColumnDefinition Width="90"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="从" VerticalAlignment="Center" Foreground="{StaticResource SubText}"/>
+                    <TextBlock Text="从" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/>
                     <TextBox x:Name="TrimStartBox" Grid.Column="1" Height="30" Margin="8,0,0,0"
                              VerticalContentAlignment="Center" Padding="6,0" ToolTip="例如 60 或 60.5"/>
-                    <TextBlock Grid.Column="2" Text="到" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource SubText}"/>
+                    <TextBlock Grid.Column="2" Text="到" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource SubText}"/>
                     <TextBox x:Name="TrimEndBox" Grid.Column="3" Height="30" Margin="8,0,0,0"
                              VerticalContentAlignment="Center" Padding="6,0" ToolTip="0 或留空表示到结尾"/>
-                    <TextBlock Grid.Column="4" Text="秒" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{StaticResource SubText}"/>
+                    <TextBlock Grid.Column="4" Text="秒" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{DynamicResource SubText}"/>
                 </Grid>
 
-                <TextBlock Text="并发任务数（GPU 编码建议 1~2）" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="并发任务数（GPU 编码建议 1~2）" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <ComboBox x:Name="ConcurrencyCombo" Height="30" Margin="0,0,0,10"/>
-                <TextBlock Text="输出目录（留空则与原文件同目录）" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock x:Name="OutputHint" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource Accent}"
+                           TextWrapping="Wrap" Margin="0,0,0,4"/>
+                <TextBlock Text="输出目录（留空则与原文件同目录）" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -95,7 +115,7 @@
                     <TextBox x:Name="OutputDirBox" Height="30" VerticalContentAlignment="Center" Padding="6,0"/>
                     <Button Grid.Column="1" Content="浏览" Style="{StaticResource FlatButton}" Margin="6,0,0,0" Click="Browse_Click"/>
                 </Grid>
-                <TextBlock Text="文件命名与冲突处理" Foreground="{StaticResource SubText}" Margin="0,0,0,4"/>
+                <TextBlock Text="文件命名与冲突处理" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -105,19 +125,35 @@
                     <ComboBox x:Name="CollisionCombo" Grid.Column="1" Height="30" Margin="6,0,0,0"/>
                 </Grid>
 
-                <TextBlock Text="完成后动作" FontSize="13" Foreground="{StaticResource Text}" Margin="0,14,0,6"/>
-                <CheckBox x:Name="NotifyOnFinishCheck" Content="批量任务完成后弹出桌面提示" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
-                <CheckBox x:Name="OpenFolderOnFinishCheck" Content="批量任务完成后打开输出目录" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
-                <CheckBox x:Name="RevealEachOutputCheck" Content="单个任务成功后自动在资源管理器中定位输出文件" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
-                <CheckBox x:Name="WebhookCheck" Content="完成后调用 HTTP webhook（POST JSON）" Margin="0,0,0,4" Foreground="{StaticResource Text}"
+                <TextBlock Text="完成后动作" FontSize="13" Foreground="{DynamicResource Text}" Margin="0,14,0,6"/>
+                <CheckBox x:Name="NotifyOnFinishCheck" Content="批量任务完成后弹出桌面提示" Margin="0,0,0,6" Foreground="{DynamicResource Text}"/>
+                <CheckBox x:Name="OpenFolderOnFinishCheck" Content="批量任务完成后打开输出目录" Margin="0,0,0,6" Foreground="{DynamicResource Text}"/>
+                <CheckBox x:Name="RevealEachOutputCheck" Content="单个任务成功后自动在资源管理器中定位输出文件" Margin="0,0,0,6" Foreground="{DynamicResource Text}"/>
+                <CheckBox x:Name="WebhookCheck" Content="完成后调用 HTTP webhook（POST JSON）" Margin="0,0,0,4" Foreground="{DynamicResource Text}"
                           Checked="Webhook_Changed" Unchecked="Webhook_Changed"/>
                 <TextBox x:Name="WebhookBox" Height="30" VerticalContentAlignment="Center" Padding="6,0"
                          ToolTip="例如 https://open.feishu.cn/open-apis/bot/v2/hook/xxx 或自建接口"/>
+
+                <TextBlock Text="界面与引擎" FontSize="13" Foreground="{DynamicResource Text}" Margin="0,14,0,6"/>
+                <TextBlock Text="界面主题" Foreground="{DynamicResource SubText}" Margin="0,0,0,4"/>
+                <ComboBox x:Name="ThemeCombo" Height="30" Margin="0,0,0,8"/>
+                <CheckBox x:Name="MinimizeToTrayCheck" Content="关闭主窗口时最小化到系统托盘（不退出）" Foreground="{DynamicResource Text}" Margin="0,0,0,10"/>
+                <TextBlock Text="自定义 FFmpeg 目录（留空使用内置引擎；目录内需有 ffmpeg.exe 与 ffprobe.exe）"
+                           Foreground="{DynamicResource SubText}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="EngineDirBox" Height="30" VerticalContentAlignment="Center" Padding="6,0"
+                             ToolTip="例如 C:\ffmpeg\bin；改动后重启程序生效"/>
+                    <Button Grid.Column="1" Content="浏览" Style="{StaticResource FlatButton}" Margin="6,0,0,0" Click="BrowseEngine_Click"/>
+                </Grid>
             </StackPanel>
         </ScrollViewer>
         <Grid Grid.Row="2" Margin="0,16,0,0">
             <CheckBox x:Name="ApplyToAllCheck" Content="同时应用到所有未开始的任务" Visibility="Collapsed"
-                      VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{StaticResource Text}"/>
+                      VerticalAlignment="Center" HorizontalAlignment="Left" Foreground="{DynamicResource Text}"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="UseGlobalButton" Content="跟随全局设置" Style="{StaticResource FlatButton}"
                         Visibility="Collapsed" Padding="12,4" Margin="0,0,10,0" Click="UseGlobal_Click"/>
@@ -127,3 +163,4 @@
         </Grid>
     </Grid>
 </Window>
+

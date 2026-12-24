@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using SharpCompress.Compressors.Xz;
+using VideoSubtitleStudio.Models;
 
 namespace VideoSubtitleStudio.Services;
 
@@ -39,8 +40,23 @@ public static class EmbeddedRuntime
         }
     }
 
+    public static RuntimePaths? Current => _cached;
+
     public static async Task<RuntimePaths> EnsureExtractedAsync(IProgress<string>? progress = null)
     {
+        // 允许用户指定外部 FFmpeg 目录（想换更新版 NVENC/编解码器时用）
+        var custom = AppSettings.Load().FfmpegDirectory;
+        if (!string.IsNullOrWhiteSpace(custom))
+        {
+            var customFfmpeg = Path.Combine(custom, "ffmpeg.exe");
+            var customFfprobe = Path.Combine(custom, "ffprobe.exe");
+            if (File.Exists(customFfmpeg) && File.Exists(customFfprobe))
+            {
+                _cached = new RuntimePaths(customFfmpeg, customFfprobe, custom);
+                return _cached;
+            }
+        }
+
         if (_cached is not null &&
             File.Exists(_cached.FfmpegPath) &&
             File.Exists(_cached.FfprobePath) &&

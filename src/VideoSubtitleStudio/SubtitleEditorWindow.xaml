@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="译文校对" Width="960" Height="620"
-        WindowStartupLocation="CenterOwner" Background="{StaticResource Bg}"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Bg}"
         FontFamily="Microsoft YaHei UI" FontSize="12">
     <Grid Margin="16">
         <Grid.RowDefinitions>
@@ -11,15 +11,15 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock x:Name="HeaderText" Text="译文校对" FontSize="15" Foreground="{StaticResource Text}"/>
-            <TextBlock x:Name="SummaryText" Text="" FontSize="11" Foreground="{StaticResource SubText}" Margin="0,4,0,10"/>
+            <TextBlock x:Name="HeaderText" Text="译文校对" FontSize="15" Foreground="{DynamicResource Text}"/>
+            <TextBlock x:Name="SummaryText" Text="" FontSize="11" Foreground="{DynamicResource SubText}" Margin="0,4,0,10"/>
         </StackPanel>
-        <Border Grid.Row="1" Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+        <Border Grid.Row="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}"
                 BorderThickness="1" CornerRadius="6" Padding="6">
             <DataGrid x:Name="CueGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                       HeadersVisibility="Column" GridLinesVisibility="Horizontal" BorderThickness="0"
-                      Background="Transparent" RowBackground="{StaticResource Surface}"
-                      AlternatingRowBackground="{StaticResource MutedSurface}" FontSize="12"
+                      Background="Transparent" RowBackground="{DynamicResource Surface}"
+                      AlternatingRowBackground="{DynamicResource MutedSurface}" FontSize="12"
                       VerticalScrollBarVisibility="Auto">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="42" IsReadOnly="True"/>
@@ -29,7 +29,7 @@
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="TextWrapping" Value="Wrap"/>
-                                <Setter Property="Foreground" Value="{StaticResource SubText}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SubText}"/>
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
@@ -57,3 +57,4 @@
         </StackPanel>
     </Grid>
 </Window>
+

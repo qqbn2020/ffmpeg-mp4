@@ -94,6 +94,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args.Any(a => string.Equals(a, "--selftest10", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = FeatureTestRunnerE.RunAsync();
+            return;
+        }
+
         if (e.Args.Any(a => string.Equals(a, "--uicheck", StringComparison.OrdinalIgnoreCase)))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -274,8 +281,38 @@ public partial class App : System.Windows.Application
             var licenseLines = aboutWin.FindName("LicenseBox") is System.Windows.Controls.TextBox lb
                 ? lb.Text.Split('\n').Length : 0;
             report.AppendLine($"ABOUT_VISIBLE={aboutWin.IsVisible} GPL_LINES={licenseLines}");
+
+            // 新增窗口：单任务/批量转换设置、画质对比、列表视图
+            var jobSettingsWin = new SettingsWindow(new AppSettings(), "单任务转换设置 · demo.mp4", jobMode: true) { Owner = main };
+            jobSettingsWin.Show();
+            await Task.Delay(400);
+            report.AppendLine($"JOBSETTINGS_TITLE={jobSettingsWin.Title} VISIBLE={jobSettingsWin.IsVisible}");
+
+            var batchSettingsWin = new SettingsWindow(new AppSettings(), "批量转换设置 · 3 个任务", jobMode: true, batchCount: 3) { Owner = main };
+            batchSettingsWin.Show();
+            await Task.Delay(300);
+            report.AppendLine($"BATCHSETTINGS_TITLE={batchSettingsWin.Title} VISIBLE={batchSettingsWin.IsVisible}");
+
+            var demoJob = new JobItem
+            {
+                FilePath = @"C:\demo\sample.mp4",
+                MediaInfo = new MediaInfo { DurationSeconds = 60, Width = 1920, Height = 1080 }
+            };
+            var compareWin = new CompareWindow(demoJob, new AppSettings(), paths) { Owner = main };
+            compareWin.Show();
+            await Task.Delay(400);
+            report.AppendLine($"COMPARE_VISIBLE={compareWin.IsVisible} TITLE={compareWin.Title}");
+
+            var vm = main.DataContext as VideoSubtitleStudio.ViewModels.MainViewModel;
+            vm!.IsListView = true;
+            await Task.Delay(300);
+            report.AppendLine($"LISTVIEW={vm.IsListView} CARDVIEW={vm.IsCardView}");
+            vm.IsListView = false;
+            await Task.Delay(200);
+
             ok = win.IsVisible && main.IsVisible && trWin.IsVisible && editorWin.IsVisible
-                 && aboutWin.IsVisible && licenseLines > 600;
+                 && aboutWin.IsVisible && licenseLines > 600
+                 && jobSettingsWin.IsVisible && batchSettingsWin.IsVisible && compareWin.IsVisible;
             report.AppendLine(ok ? "UICHECK PASS" : "UICHECK FAIL");
         }
         catch (Exception ex)

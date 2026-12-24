@@ -109,6 +109,15 @@ public sealed class AppSettings
     /// <summary>单任务成功后直接在资源管理器中定位输出文件</summary>
     public bool RevealEachOutput { get; set; }
 
+    /// <summary>自定义 FFmpeg 目录（留空使用内置引擎）；目录内需有 ffmpeg.exe 与 ffprobe.exe</summary>
+    public string FfmpegDirectory { get; set; } = string.Empty;
+
+    /// <summary>界面主题：Light / Dark</summary>
+    public string Theme { get; set; } = "Light";
+
+    /// <summary>关闭主窗口时最小化到系统托盘（而不是退出）</summary>
+    public bool MinimizeToTray { get; set; }
+
     public static string SettingsDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoSubtitleStudio");
 
@@ -160,6 +169,41 @@ public sealed class AppSettings
         {
             // 忽略配置写入失败，不影响任务执行
         }
+    }
+
+    /// <summary>把另一份设置的取值整体同步到当前实例（保持对象引用不变，调度器持有的引用才会生效）</summary>
+    public void CopyFrom(AppSettings o)
+    {
+        OutputFormat = o.OutputFormat;
+        QualityMode = o.QualityMode;
+        Quality = o.Quality;
+        TargetSizeMb = o.TargetSizeMb;
+        Preset = o.Preset;
+        Hardware = o.Hardware;
+        Resolution = o.Resolution;
+        Concurrency = o.Concurrency;
+        OutputDirectory = o.OutputDirectory;
+        FileNameTemplate = o.FileNameTemplate;
+        Collision = o.Collision;
+        HardwareFallback = o.HardwareFallback;
+        AudioMode = o.AudioMode;
+        AudioBitrateKbps = o.AudioBitrateKbps;
+        AudioLanguages = o.AudioLanguages;
+        KeepMetadata = o.KeepMetadata;
+        TrimStartSeconds = o.TrimStartSeconds;
+        TrimEndSeconds = o.TrimEndSeconds;
+        Subtitle = o.Subtitle;
+        Translation = o.Translation;
+        CacheRetentionDays = o.CacheRetentionDays;
+        CacheMaxEntries = o.CacheMaxEntries;
+        OpenOutputFolderOnFinish = o.OpenOutputFolderOnFinish;
+        NotifyOnFinish = o.NotifyOnFinish;
+        WebhookEnabled = o.WebhookEnabled;
+        WebhookUrl = o.WebhookUrl;
+        RevealEachOutput = o.RevealEachOutput;
+        FfmpegDirectory = o.FfmpegDirectory;
+        Theme = o.Theme;
+        MinimizeToTray = o.MinimizeToTray;
     }
 
     public AppSettings Clone()

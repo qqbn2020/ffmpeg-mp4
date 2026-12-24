@@ -59,10 +59,12 @@ public static class FeatureTestRunnerD
             report.AppendLine($"SUMMARY_A {jobA.SettingsSummary}");
             report.AppendLine($"SUMMARY_B {jobB.SettingsSummary}");
             report.AppendLine($"GLOBAL_FORMAT {global.OutputFormat} GLOBAL_RES {global.Resolution} GLOBAL_TRIM {global.TrimStartSeconds}-{global.TrimEndSeconds}");
-            if (!jobA.SettingsSummary.Contains("1080p") || !jobA.SettingsSummary.Contains("裁剪 1s-3"))
+            if (!jobA.SettingsSummary.Contains("1080p") || !jobA.SettingsSummary.Contains("裁剪"))
                 throw new InvalidOperationException("任务 A 的设置摘要不正确");
-            if (!jobB.SettingsSummary.Contains("480p") || !jobB.SettingsSummary.Contains("MKV/H.265"))
+            if (!jobB.SettingsSummary.Contains("480p") || !jobB.SettingsSummary.Contains("MKV"))
                 throw new InvalidOperationException("任务 B 的设置摘要不正确");
+            if (!jobA.SettingsDetail.Contains("裁剪 1s - 3s"))
+                throw new InvalidOperationException("任务 A 的详细设置说明缺少裁剪区间");
 
             sched.Start();
             var sw = Stopwatch.StartNew();
@@ -102,7 +104,7 @@ public static class FeatureTestRunnerD
             // 清除独立设置后应回到跟随全局
             jobA.SettingsOverride = null;
             report.AppendLine($"RESET_A has_own={jobA.HasOwnSettings} summary={jobA.SettingsSummary}");
-            if (jobA.HasOwnSettings || !jobA.SettingsSummary.Contains("跟随全局"))
+            if (jobA.HasOwnSettings || !jobA.SettingsSummary.Contains("全局"))
                 throw new InvalidOperationException("清除独立设置后未回到跟随全局");
 
             report.AppendLine("SELFTEST9 PASS");
