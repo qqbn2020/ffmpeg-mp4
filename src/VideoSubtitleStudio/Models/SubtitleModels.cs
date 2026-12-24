@@ -74,6 +74,8 @@ public sealed class SubtitleOptions
     public string ExtractFormat { get; set; } = "srt";
     public string LanguageTag { get; set; } = "chi";
     public SubtitleStyle Style { get; set; } = new();
+    /// <summary>字幕时间轴整体偏移（秒）：正数延后，负数提前</summary>
+    public double OffsetSeconds { get; set; }
 
     public override string ToString() => Mode switch
     {
@@ -93,6 +95,7 @@ public sealed class SubtitleOptions
         TranslatedPath = TranslatedPath,
         ExtractFormat = ExtractFormat,
         LanguageTag = LanguageTag,
+        OffsetSeconds = OffsetSeconds,
         Style = Style.Clone()
     };
 }
@@ -110,6 +113,25 @@ public sealed class SubtitleDocument
     public int PlayResX { get; set; } = 1920;
     public int PlayResY { get; set; } = 1080;
     public List<SubtitleCue> Cues { get; set; } = new();
+
+    /// <summary>整体平移时间轴（秒）。移出片头（end ≤ 0）的条目会被丢弃，并重新编号保证 id 连续。</summary>
+    public void Shift(double seconds)
+    {
+        if (Math.Abs(seconds) < 0.001 || Cues.Count == 0) return;
+        var delta = TimeSpan.FromSeconds(seconds);
+        var kept = new List<SubtitleCue>(Cues.Count);
+        foreach (var cue in Cues)
+        {
+            var start = cue.Start + delta;
+            var end = cue.End + delta;
+            if (end <= TimeSpan.Zero) continue;
+            cue.Start = start < TimeSpan.Zero ? TimeSpan.Zero : start;
+            cue.End = end;
+            kept.Add(cue);
+        }
+        Cues = kept;
+        for (var i = 0; i < Cues.Count; i++) Cues[i].Index = i + 1;
+    }
 
     public string ToAss(SubtitleStyle style)
     {

@@ -72,6 +72,7 @@ public partial class SubtitleWindow : Window
         ExternalBox.Text = initial.ExternalPath;
         LangBox.Text = string.IsNullOrWhiteSpace(initial.LanguageTag) ? "chi" : initial.LanguageTag;
         ExtractCombo.SelectedIndex = initial.ExtractFormat.Equals("ass", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        OffsetBox.Text = initial.OffsetSeconds.ToString("0.###", CultureInfo.InvariantCulture);
 
         AlignCombo.ItemsSource = new[]
         {
@@ -145,6 +146,7 @@ public partial class SubtitleWindow : Window
             ExternalPath = ExternalBox.Text.Trim(),
             LanguageTag = string.IsNullOrWhiteSpace(LangBox.Text) ? "chi" : LangBox.Text.Trim(),
             ExtractFormat = ExtractCombo.SelectedIndex == 1 ? "ass" : "srt",
+            OffsetSeconds = ParseDouble(OffsetBox.Text, 0),
             Style = new SubtitleStyle
             {
                 FontName = string.IsNullOrWhiteSpace(FontBox.Text) ? "Microsoft YaHei" : FontBox.Text.Trim(),
@@ -163,6 +165,10 @@ public partial class SubtitleWindow : Window
     private static int ParseInt(string text, int fallback, int min, int max) =>
         int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)
             ? Math.Clamp(v, min, max) : fallback;
+
+    private static double ParseDouble(string text, double fallback) =>
+        double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+            ? Math.Clamp(v, -600, 600) : fallback;
 
     private void BrowseSubtitle_Click(object sender, RoutedEventArgs e)
     {
@@ -252,6 +258,7 @@ public partial class SubtitleWindow : Window
         ExternalBox.Text = preset.ExternalPath;
         LangBox.Text = preset.LanguageTag;
         ExtractCombo.SelectedIndex = preset.ExtractFormat.Equals("ass", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        OffsetBox.Text = preset.OffsetSeconds.ToString("0.###", CultureInfo.InvariantCulture);
         FontBox.Text = preset.Style.FontName;
         SizeBox.Text = preset.Style.FontSize.ToString(CultureInfo.InvariantCulture);
         ColorBox.Text = preset.Style.PrimaryColor;

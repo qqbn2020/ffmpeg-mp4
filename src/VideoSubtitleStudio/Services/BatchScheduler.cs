@@ -41,7 +41,7 @@ public sealed class BatchScheduler : IDisposable
         _probe = new MediaProbeService(paths.FfprobePath);
         _runner = new FfmpegRunner(paths.FfmpegPath);
         _subtitleService = new SubtitleService(_runner);
-        _translationCache = new TranslationCache();
+        _translationCache = new TranslationCache(settings.CacheRetentionDays, settings.CacheMaxEntries);
         _translationService = new TranslationService(_translationCache);
         _settings = settings;
         _semaphore = new SemaphoreSlim(Math.Clamp(settings.Concurrency, 1, 4), 4);
@@ -281,6 +281,13 @@ public sealed class BatchScheduler : IDisposable
                     if (provider is null)
                         throw new InvalidOperationException("未配置翻译引擎，请先打开「翻译设置」添加 Ollama 或云端接口");
 
+                    var providerChain = new List<TranslationProviderConfig> { provider };
+                    if (translation.AutoFallback)
+                    {
+                        providerChain.AddRange(_settings.Translation.Providers
+                            .Where(p => p.Enabled && !string.Equals(p.Id, provider.Id, StringComparison.OrdinalIgnoreCase)));
+                    }
+
                     SubtitleDocument sourceDoc;
                     if (options.Mode is SubtitleMode.ExternalBurn or SubtitleMode.ExternalSoft)
                     {
@@ -308,11 +315,20 @@ public sealed class BatchScheduler : IDisposable
                     }
 
                     Ui(() => { job.Stage = JobStage.Translating; job.StageNote = $"翻译中 · {provider.Name}"; });
-                    var tr = await _translationService.TranslateAsync(sourceDoc, translation, provider,
+
+                    if (Math.Abs(options.OffsetSeconds) >= 0.001)
+                    {
+                        sourceDoc.Shift(options.OffsetSeconds);
+                        Ui(() => job.AppendLog($"字幕时间轴偏移 {options.OffsetSeconds:+0.###;-0.###}s → 待翻译 {sourceDoc.Cues.Count} 条"));
+                    }
+
+                    var tr = await _translationService.TranslateWithFallbackAsync(sourceDoc, translation, providerChain,
                         s => Ui(() => job.AppendLog(s)),
                         p => Ui(() => job.Progress = p * 0.6), ct);
                     foreach (var (idx, edited) in job.ManualTranslations)
                         if (idx >= 0 && idx < tr.Translated.Count) tr.Translated[idx].Text = edited;
+                    // 人工校对后可能再次超出排版限制，这里重新断行
+                    TranslationService.ApplyLineLimits(tr, translation);
                     Ui(() =>
                     {
                         job.TranslationResult = tr;

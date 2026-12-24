@@ -46,6 +46,18 @@ public sealed class TranslationOptions
     public int RetryCount { get; set; } = 2;
     public bool CacheEnabled { get; set; } = true;
 
+    /// <summary>译文每行最大字数（视觉宽度，0 表示不断行）</summary>
+    public int MaxCharsPerLine { get; set; } = 18;
+
+    /// <summary>单条字幕最多显示行数</summary>
+    public int MaxLinesPerCue { get; set; } = 2;
+
+    /// <summary>语速上限（字/秒），超出只做告警不影响压制</summary>
+    public double MaxCps { get; set; } = 15;
+
+    /// <summary>主引擎失败时自动按顺序回退到其它已启用引擎</summary>
+    public bool AutoFallback { get; set; } = true;
+
     public TranslationOptions Clone() => (TranslationOptions)MemberwiseClone();
 }
 

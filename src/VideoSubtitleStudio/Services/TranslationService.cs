@@ -293,8 +293,62 @@ public sealed class TranslationService
         }).ToList();
         result.CacheHits = cacheHits;
         result.ApiCalls = apiCalls;
+
+        var overflows = ApplyLineLimits(result, options);
+        if (overflows > 0)
+            result.Warnings.Add($"{overflows} 条译文超过语速上限 {options.MaxCps:0.#} 字/秒，建议人工校对或调小每行字数");
+
         log($"翻译完成：{document.Cues.Count} 条 · 缓存 {cacheHits} · 模型调用 {apiCalls} 次 · 警告 {result.Warnings.Count} 条");
         return result;
+    }
+
+    /// <summary>按「每行字数 / 每行行数」重排译文，返回超出语速上限的条目数。</summary>
+    public static int ApplyLineLimits(TranslationResult result, TranslationOptions options)
+    {
+        if (options.MaxCharsPerLine <= 0) return 0;
+        return SubtitleLineBreaker.ApplyToResult(result, options);
+    }
+
+    /// <summary>
+    /// 依次尝试多个引擎：主引擎连接/认证失败或整批失败时自动回退到下一个已启用引擎，
+    /// 已成功的条目已写入缓存，回退不会重复计费。
+    /// </summary>
+    public async Task<TranslationResult> TranslateWithFallbackAsync(
+        SubtitleDocument document,
+        TranslationOptions options,
+        IReadOnlyList<TranslationProviderConfig> providers,
+        Action<string> log,
+        Action<double>? onProgress,
+        CancellationToken ct)
+    {
+        if (providers.Count == 0)
+            throw new InvalidOperationException("未配置翻译引擎，请先打开「翻译设置」添加 Ollama 或云端接口");
+
+        Exception? last = null;
+        for (var i = 0; i < providers.Count; i++)
+        {
+            var provider = providers[i];
+            try
+            {
+                var result = await TranslateAsync(document, options, provider, log, onProgress, ct);
+                if (i > 0)
+                    log($"已回退到引擎「{provider.Name}」完成翻译");
+                return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                last = ex;
+                if (i == providers.Count - 1) break;
+                log($"引擎「{provider.Name}」失败：{ex.Message}");
+                log($"自动回退到下一个引擎「{providers[i + 1].Name}」");
+            }
+        }
+
+        throw last ?? new InvalidOperationException("所有翻译引擎均不可用");
     }
 
     private static bool IsValidTranslation(string source, string translated, bool sameLanguage)

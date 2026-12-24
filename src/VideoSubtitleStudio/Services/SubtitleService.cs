@@ -154,6 +154,12 @@ public sealed class SubtitleService
         var loaded = SubtitleParser.Load(source);
         log($"外挂字幕：{Path.GetFileName(source)} · 编码 {loaded.EncodingName} · {loaded.FormatName} · {loaded.Document.Cues.Count} 条");
 
+        if (Math.Abs(options.OffsetSeconds) >= 0.001)
+        {
+            loaded.Document.Shift(options.OffsetSeconds);
+            log($"字幕时间轴偏移 {options.OffsetSeconds:+0.###;-0.###}s → 有效 {loaded.Document.Cues.Count} 条");
+        }
+
         var playResX = mediaInfo is { Width: > 0 } ? mediaInfo.Width : loaded.Document.PlayResX;
         var playResY = mediaInfo is { Height: > 0 } ? mediaInfo.Height : loaded.Document.PlayResY;
         loaded.Document.PlayResX = playResX;

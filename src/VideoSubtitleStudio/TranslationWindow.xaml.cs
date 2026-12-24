@@ -14,12 +14,16 @@ public partial class TranslationWindow : Window
     private bool _syncing;
 
     public TranslationSettings Result { get; private set; }
+    public int ResultCacheRetentionDays { get; private set; }
+    public int ResultCacheMaxEntries { get; private set; }
 
-    public TranslationWindow(TranslationSettings initial)
+    public TranslationWindow(TranslationSettings initial, int cacheRetentionDays = 90, int cacheMaxEntries = 200000)
     {
         InitializeComponent();
         _settings = initial.Clone();
         Result = _settings;
+        ResultCacheRetentionDays = Math.Clamp(cacheRetentionDays, 0, 3650);
+        ResultCacheMaxEntries = Math.Clamp(cacheMaxEntries, 0, 5000000);
 
         SourceLangCombo.ItemsSource = new[] { "auto", "en", "ja", "ko", "zh-Hans", "zh-Hant", "fr", "de", "es", "ru" };
         TargetLangCombo.ItemsSource = new[] { "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru" };
@@ -40,6 +44,12 @@ public partial class TranslationWindow : Window
         GlossaryBox.Text = opt.Glossary;
         StyleBox.Text = opt.StylePrompt;
         CacheCheck.IsChecked = opt.CacheEnabled;
+        MaxCharsBox.Text = opt.MaxCharsPerLine.ToString(CultureInfo.InvariantCulture);
+        MaxLinesBox.Text = opt.MaxLinesPerCue.ToString(CultureInfo.InvariantCulture);
+        MaxCpsBox.Text = opt.MaxCps.ToString("0.#", CultureInfo.InvariantCulture);
+        AutoFallbackCheck.IsChecked = opt.AutoFallback;
+        CacheDaysBox.Text = ResultCacheRetentionDays.ToString(CultureInfo.InvariantCulture);
+        CacheMaxBox.Text = ResultCacheMaxEntries.ToString(CultureInfo.InvariantCulture);
         RefreshCacheStatus();
 
         if (_settings.Providers.Count > 0) ProviderList.SelectedIndex = 0;
@@ -214,8 +224,21 @@ public partial class TranslationWindow : Window
         RefreshCacheStatus();
     }
 
+    private void Vacuum_Click(object sender, RoutedEventArgs e)
+    {
+        var days = ParseInt(CacheDaysBox.Text, 90, 0, 3650);
+        var max = ParseInt(CacheMaxBox.Text, 200000, 0, 5000000);
+        using var cache = new TranslationCache();
+        var removed = cache.Prune(days, max);
+        CacheStatusText.Text = removed > 0 ? $"已清理 {removed} 条 · 缓存 {cache.Count()} 条" : $"无需清理 · 缓存 {cache.Count()} 条";
+    }
+
     private static int ParseInt(string text, int fallback, int min, int max) =>
         int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)
+            ? Math.Clamp(v, min, max) : fallback;
+
+    private static double ParseDouble(string text, double fallback, double min, double max) =>
+        double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
             ? Math.Clamp(v, min, max) : fallback;
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
@@ -240,6 +263,12 @@ public partial class TranslationWindow : Window
         opt.Glossary = GlossaryBox.Text.Trim();
         opt.StylePrompt = StyleBox.Text.Trim();
         opt.CacheEnabled = CacheCheck.IsChecked == true;
+        opt.MaxCharsPerLine = ParseInt(MaxCharsBox.Text, 18, 0, 120);
+        opt.MaxLinesPerCue = ParseInt(MaxLinesBox.Text, 2, 1, 6);
+        opt.MaxCps = ParseDouble(MaxCpsBox.Text, 15, 0, 60);
+        opt.AutoFallback = AutoFallbackCheck.IsChecked == true;
+        ResultCacheRetentionDays = ParseInt(CacheDaysBox.Text, 90, 0, 3650);
+        ResultCacheMaxEntries = ParseInt(CacheMaxBox.Text, 200000, 0, 5000000);
         Result = _settings;
         DialogResult = true;
         Close();

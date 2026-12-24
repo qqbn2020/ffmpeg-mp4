@@ -95,6 +95,12 @@ public sealed class AppSettings
     public SubtitleOptions Subtitle { get; set; } = new();
     public TranslationSettings Translation { get; set; } = new();
 
+    /// <summary>翻译缓存保留天数（0 表示不按时间清理）</summary>
+    public int CacheRetentionDays { get; set; } = 90;
+
+    /// <summary>翻译缓存最大条数（0 表示不限）</summary>
+    public int CacheMaxEntries { get; set; } = 200000;
+
     public static string SettingsDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoSubtitleStudio");
 
@@ -113,6 +119,8 @@ public sealed class AppSettings
                     loaded.Concurrency = Math.Clamp(loaded.Concurrency, 1, 4);
                     loaded.AudioBitrateKbps = Math.Clamp(loaded.AudioBitrateKbps, 64, 512);
                     loaded.TargetSizeMb = Math.Clamp(loaded.TargetSizeMb, 5, 100000);
+                    loaded.CacheRetentionDays = Math.Clamp(loaded.CacheRetentionDays, 0, 3650);
+                    loaded.CacheMaxEntries = Math.Clamp(loaded.CacheMaxEntries, 0, 5000000);
                     loaded.Subtitle ??= new SubtitleOptions();
                     loaded.Subtitle.Style ??= new SubtitleStyle();
                     loaded.Translation ??= new TranslationSettings();

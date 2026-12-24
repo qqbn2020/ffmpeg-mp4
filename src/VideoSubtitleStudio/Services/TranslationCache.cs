@@ -16,15 +16,22 @@ public sealed class TranslationCache : IDisposable
 
     public static string DatabasePath => Path.Combine(AppSettings.SettingsDirectory, "cache", "translations.sqlite");
 
-    public TranslationCache()
+    /// <summary>最近一次维护（TTL/LRU 清理）删除的条数</summary>
+    public int LastPrunedCount { get; private set; }
+
+    public string DatabaseFilePath { get; }
+
+    public TranslationCache(int retentionDays = 0, int maxEntries = 0, string? databasePath = null)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
-        _connection = new SqliteConnection($"Data Source={DatabasePath}");
+        DatabaseFilePath = databasePath ?? DatabasePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(DatabaseFilePath)!);
+        _connection = new SqliteConnection($"Data Source={DatabaseFilePath}");
         _connection.Open();
         lock (_sync)
         {
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
+                PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS translations (
                     cache_key TEXT PRIMARY KEY,
                     provider TEXT NOT NULL,
@@ -33,8 +40,62 @@ public sealed class TranslationCache : IDisposable
                     translated_text TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_translations_created ON translations(created_at);
                 """;
             cmd.ExecuteNonQuery();
+        }
+
+        if (retentionDays > 0 || maxEntries > 0)
+            Prune(retentionDays, maxEntries);
+    }
+
+    /// <summary>按保留天数（TTL）与最大条数（LRU，按最近写入时间）清理缓存，并回收磁盘空间。</summary>
+    public int Prune(int retentionDays, int maxEntries)
+    {
+        var removed = 0;
+        lock (_sync)
+        {
+            if (retentionDays > 0)
+            {
+                using var cmd = _connection.CreateCommand();
+                cmd.CommandText = "DELETE FROM translations WHERE created_at < $cutoff";
+                cmd.Parameters.AddWithValue("$cutoff", DateTime.UtcNow.AddDays(-retentionDays).ToString("O"));
+                removed += cmd.ExecuteNonQuery();
+            }
+
+            if (maxEntries > 0)
+            {
+                using var cmd = _connection.CreateCommand();
+                cmd.CommandText = """
+                    DELETE FROM translations WHERE cache_key NOT IN (
+                        SELECT cache_key FROM translations ORDER BY created_at DESC LIMIT $max
+                    )
+                    """;
+                cmd.Parameters.AddWithValue("$max", maxEntries);
+                removed += cmd.ExecuteNonQuery();
+            }
+        }
+
+        if (removed > 0) Vacuum();
+        LastPrunedCount = removed;
+        return removed;
+    }
+
+    /// <summary>回收数据库文件的空闲页（清理后调用，避免文件只涨不缩）。</summary>
+    public void Vacuum()
+    {
+        lock (_sync)
+        {
+            try
+            {
+                using var cmd = _connection.CreateCommand();
+                cmd.CommandText = "VACUUM";
+                cmd.ExecuteNonQuery();
+            }
+            catch
+            {
+                // VACUUM 在存在未提交事务等场景会失败，忽略即可
+            }
         }
     }
 
@@ -113,6 +174,7 @@ public sealed class TranslationCache : IDisposable
             cmd.CommandText = "DELETE FROM translations";
             cmd.ExecuteNonQuery();
         }
+        Vacuum();
     }
 
     public static string MakeKey(TranslationProviderConfig provider, TranslationOptions options, string sourceText)

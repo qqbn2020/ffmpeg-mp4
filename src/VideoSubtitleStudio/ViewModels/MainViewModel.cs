@@ -243,13 +243,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void OpenTranslationSettings()
     {
         if (_paths is null) return;
-        var window = new TranslationWindow(_settings.Translation.Clone())
+        var window = new TranslationWindow(_settings.Translation.Clone(),
+            _settings.CacheRetentionDays, _settings.CacheMaxEntries)
         {
             Owner = Application.Current.MainWindow
         };
         if (window.ShowDialog() == true)
         {
             _settings.Translation = window.Result;
+            _settings.CacheRetentionDays = window.ResultCacheRetentionDays;
+            _settings.CacheMaxEntries = window.ResultCacheMaxEntries;
             _settings.Save();
             StatusMessage = $"翻译设置已保存：{(window.Result.Default.Enabled ? "已启用字幕翻译" : "未启用字幕翻译")}";
             AppendGlobalLog(StatusMessage);

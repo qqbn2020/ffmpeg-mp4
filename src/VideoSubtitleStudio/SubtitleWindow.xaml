@@ -77,6 +77,18 @@
                                     </ComboBox>
                                 </StackPanel>
                             </Grid>
+                            <TextBlock Text="字幕时间轴偏移（秒，正数延后 / 负数提前）" Foreground="{StaticResource SubText}" Margin="0,8,0,4"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="OffsetBox" Height="28" VerticalContentAlignment="Center"
+                                         TextAlignment="Center" Padding="6,0" Text="0" ToolTip="例如 -1.5 表示字幕整体提前 1.5 秒"/>
+                                <TextBlock Grid.Column="1" Text="对外挂字幕与翻译生效，可用于校正片源与字幕不同步"
+                                           VerticalAlignment="Center" Margin="8,0,0,0" FontSize="11"
+                                           Foreground="{StaticResource SubText}" TextWrapping="Wrap"/>
+                            </Grid>
                         </StackPanel>
                     </Border>
 
