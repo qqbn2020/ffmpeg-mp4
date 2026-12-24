@@ -47,9 +47,23 @@ public partial class SettingsWindow : Window
         TrimEndBox.Text = initial.TrimEndSeconds > 0 ? initial.TrimEndSeconds.ToString("0.###", CultureInfo.InvariantCulture) : "";
         OutputDirBox.Text = initial.OutputDirectory;
         TemplateBox.Text = initial.FileNameTemplate;
+        NotifyOnFinishCheck.IsChecked = initial.NotifyOnFinish;
+        OpenFolderOnFinishCheck.IsChecked = initial.OpenOutputFolderOnFinish;
+        RevealEachOutputCheck.IsChecked = initial.RevealEachOutput;
+        WebhookCheck.IsChecked = initial.WebhookEnabled;
+        WebhookBox.Text = initial.WebhookUrl;
 
         UpdateQualityEnableState();
         UpdateAudioEnableState();
+        UpdateWebhookState();
+    }
+
+    private void Webhook_Changed(object sender, RoutedEventArgs e) => UpdateWebhookState();
+
+    private void UpdateWebhookState()
+    {
+        if (WebhookBox is null || WebhookCheck is null) return;
+        WebhookBox.IsEnabled = WebhookCheck.IsChecked == true;
     }
 
     private static readonly int[] Bitrates = { 96, 128, 192, 256, 320 };
@@ -125,6 +139,11 @@ public partial class SettingsWindow : Window
         Result.HardwareFallback = FallbackCheck.IsChecked == true;
         Result.OutputDirectory = OutputDirBox.Text.Trim();
         Result.FileNameTemplate = string.IsNullOrWhiteSpace(TemplateBox.Text) ? "{name}" : TemplateBox.Text.Trim();
+        Result.NotifyOnFinish = NotifyOnFinishCheck.IsChecked == true;
+        Result.OpenOutputFolderOnFinish = OpenFolderOnFinishCheck.IsChecked == true;
+        Result.RevealEachOutput = RevealEachOutputCheck.IsChecked == true;
+        Result.WebhookEnabled = WebhookCheck.IsChecked == true;
+        Result.WebhookUrl = WebhookBox.Text.Trim();
         DialogResult = true;
         Close();
     }

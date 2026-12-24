@@ -99,6 +99,15 @@
                     <TextBox x:Name="TemplateBox" Height="30" VerticalContentAlignment="Center" Padding="6,0" ToolTip="支持 {name} 占位符"/>
                     <ComboBox x:Name="CollisionCombo" Grid.Column="1" Height="30" Margin="6,0,0,0"/>
                 </Grid>
+
+                <TextBlock Text="完成后动作" FontSize="13" Foreground="{StaticResource Text}" Margin="0,14,0,6"/>
+                <CheckBox x:Name="NotifyOnFinishCheck" Content="批量任务完成后弹出桌面提示" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
+                <CheckBox x:Name="OpenFolderOnFinishCheck" Content="批量任务完成后打开输出目录" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
+                <CheckBox x:Name="RevealEachOutputCheck" Content="单个任务成功后自动在资源管理器中定位输出文件" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
+                <CheckBox x:Name="WebhookCheck" Content="完成后调用 HTTP webhook（POST JSON）" Margin="0,0,0,4" Foreground="{StaticResource Text}"
+                          Checked="Webhook_Changed" Unchecked="Webhook_Changed"/>
+                <TextBox x:Name="WebhookBox" Height="30" VerticalContentAlignment="Center" Padding="6,0"
+                         ToolTip="例如 https://open.feishu.cn/open-apis/bot/v2/hook/xxx 或自建接口"/>
             </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">

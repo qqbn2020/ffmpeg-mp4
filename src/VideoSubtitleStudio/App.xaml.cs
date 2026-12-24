@@ -72,6 +72,21 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args.Any(a => string.Equals(a, "--convert", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(a, "--cli", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = RunCliAsync(e.Args);
+            return;
+        }
+
+        if (e.Args.Any(a => string.Equals(a, "--selftest8", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = FeatureTestRunnerC.RunAsync();
+            return;
+        }
+
         if (e.Args.Any(a => string.Equals(a, "--uicheck", StringComparison.OrdinalIgnoreCase)))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -94,6 +109,22 @@ public partial class App : System.Windows.Application
         }
 
         new MainWindow().Show();
+    }
+
+    private async Task RunCliAsync(string[] args)
+    {
+        int code;
+        try
+        {
+            code = await CliRunner.RunAsync(args);
+        }
+        catch (Exception ex)
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "vss-cli-error.txt"), ex + Environment.NewLine);
+            code = 1;
+        }
+        Environment.ExitCode = code;
+        Shutdown(code);
     }
 
     private async Task RunStartupCheckAsync()

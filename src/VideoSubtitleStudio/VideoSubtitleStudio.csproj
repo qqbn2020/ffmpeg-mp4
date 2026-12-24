@@ -10,7 +10,7 @@
     <AssemblyName>VideoSubtitleStudio</AssemblyName>
     <RootNamespace>VideoSubtitleStudio</RootNamespace>
     <ApplicationTitle>视频字幕批量工作台</ApplicationTitle>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Company>VideoSubtitleStudio</Company>
     <Product>视频字幕批量工作台</Product>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

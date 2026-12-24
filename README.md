@@ -11,7 +11,27 @@ Windows 单文件 exe 的视频批量转换 + 字幕处理后压制 + AI 字幕�
 - **元数据与裁剪**：保留原始元数据与章节；按秒裁剪片段（起点/终点），进度与码率按裁剪后时长计算。
 - **字幕**：五种方案——仅提取内嵌字幕、内嵌字幕直压、外挂字幕硬压、外挂字幕软封装、无字幕；文本字幕（SRT/VTT/ASS/SSA，自动识别 UTF-8/GB18030/BIG5/Shift_JIS）与位图字幕（PGS/DVD，走 overlay 直压）；字体/字号/颜色/描边/阴影/位置/边距，抽帧预览。
 - **AI 翻译**：Ollama `/api/chat` 与 OpenAI 兼容 `/chat/completions` 双协议，分批 + JSON 结构化输出、按 id 回填时间码零漂移、SQLite 增量缓存与断点续翻、双语字幕、术语表，译文可人工校对后重新压制。
+- **字幕校对增强**：字幕时间轴整体偏移（正数延后/负数提前，外挂字幕、翻译源与预览统一生效）；译文按每行字数自动断行（中英混排按视觉宽度计，标点/空格优先断点）、每行行数上限、语速上限（字/秒）超限告警。
+- **翻译鲁棒性**：主引擎连接/认证失败时自动按顺序回退到其它已启用引擎（已成功条目落缓存，回退不重复计费）；缓存支持 TTL（保留天数）+ LRU（最大条数）自动清理与 VACUUM 收缩。
+- **命令行（headless）**：`--convert` 支持目录递归、格式/preset/目标体积/缩放/裁剪/音轨语言/字幕偏移/翻译等全套参数，可输出 CSV 报告与 webhook 通知，适合脚本与定时任务。
+- **完成后动作**：批量结束后桌面提示、打开输出目录、单任务成功后定位输出文件、POST JSON webhook。
 - **交付物**：任务清单 JSON 导入/导出、CSV 汇总报告、内置预览播放器、运行日志。
+
+## 命令行用法
+
+```powershell
+# 示例：递归处理目录，转 720p H.264，音轨只留中文，裁剪 1~3 分钟，硬压外挂字幕并整体延后 1.5 秒
+publish\VideoSubtitleStudio.exe --convert D:\in --recursive --outdir D:\out `
+    --format mp4h264 --quality balanced --preset medium --resolution 720p `
+    --audio copy --audio-lang chi --trim 60-180 `
+    --sub D:\in\movie.srt --sub-mode burn --offset 1.5 `
+    --report D:\out\report.csv --webhook https://example.com/hook --notify
+
+# 查看全部参数
+publish\VideoSubtitleStudio.exe --help
+```
+
+退出码：`0` 全部成功、`1` 有失败、`2` 参数错误。
 
 ## 构建
 
@@ -38,6 +58,8 @@ publish\VideoSubtitleStudio.exe --selftest3     # 配置加密 / 双协议连通
 publish\VideoSubtitleStudio.exe --selftest4     # 清单往返 / 调度恢复 / CSV / 预览窗口
 publish\VideoSubtitleStudio.exe --selftest5     # 硬件回退 / 真实 PGS 位图轨（含 1080p→720p）
 publish\VideoSubtitleStudio.exe --selftest6     # 音轨语言过滤/复制 / 元数据章节 / preset / 裁剪 / 目标体积两遍编码
+publish\VideoSubtitleStudio.exe --selftest7     # 字幕偏移 / 译文断行与语速 / 引擎回退 / 缓存 TTL-LRU
+publish\VideoSubtitleStudio.exe --selftest8     # CLI 转换与参数校验 / webhook 与批量完成动作
 publish\VideoSubtitleStudio.exe --uicheck       # 各窗口渲染
 publish\VideoSubtitleStudio.exe --startupcheck  # 主窗口启动
 publish\VideoSubtitleStudio.exe --e2etest       # 真实 Ollama 模型端到端（需本机 11434 可用）

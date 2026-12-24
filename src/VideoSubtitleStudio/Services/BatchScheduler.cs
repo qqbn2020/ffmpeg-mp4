@@ -28,6 +28,8 @@ public sealed class BatchScheduler : IDisposable
     private int _nextId;
     private bool _dispatching;
     private volatile bool _pauseRequested;
+    private bool _batchHadWork;
+    private bool _batchFinishedNotified;
 
     public ObservableCollection<JobItem> Jobs { get; } = new();
     public event EventHandler<string>? StatusChanged;
@@ -112,6 +114,8 @@ public sealed class BatchScheduler : IDisposable
     {
         if (_dispatching) return;
         _pauseRequested = false;
+        _batchHadWork = false;
+        _batchFinishedNotified = false;
         _masterCts = new CancellationTokenSource();
         _ = DispatchLoopAsync();
         StatusChanged?.Invoke(this, "批量任务已开始");
@@ -226,11 +230,14 @@ public sealed class BatchScheduler : IDisposable
                 if (next is null)
                 {
                     _semaphore.Release();
+                    if (UiFunc(() => Jobs.Count > 0 && Jobs.All(j => j.IsFinished)))
+                        await TryRunBatchCompletedActionsAsync();
                     await Task.Delay(150);
                     continue;
                 }
 
                 Ui(() => { next.Stage = JobStage.Probing; next.StageNote = "探测媒体信息"; next.ErrorMessage = string.Empty; });
+                _batchHadWork = true;
                 _ = ExecuteJobAsync(next);
             }
         }
@@ -527,6 +534,7 @@ public sealed class BatchScheduler : IDisposable
                 job.AppendLog($"输出完成：{outputPath}");
             });
             StatusChanged?.Invoke(this, $"完成：{job.FileName}");
+            if (settings.RevealEachOutput) CompletionNotifier.SelectInFolder(outputPath);
         }
         catch (OperationCanceledException)
         {
@@ -574,6 +582,52 @@ public sealed class BatchScheduler : IDisposable
         {
             // 清理失败不影响任务结果
         }
+    }
+
+    /// <summary>整批任务结束后的动作：打开目录 / 桌面提示 / webhook。每批只执行一次。</summary>
+    private async Task TryRunBatchCompletedActionsAsync()
+    {
+        if (!_batchHadWork || _batchFinishedNotified) return;
+        _batchFinishedNotified = true;
+
+        var settings = _settings;
+        var jobs = UiFunc(() => Jobs.ToList()) ?? new List<JobItem>();
+        var completed = jobs.Count(j => j.Stage == JobStage.Completed);
+        var failed = jobs.Count(j => j.Stage == JobStage.Failed);
+        var cancelled = jobs.Count(j => j.Stage == JobStage.Cancelled);
+        var summary = $"成功 {completed} · 失败 {failed} · 跳过 {cancelled}";
+        StatusChanged?.Invoke(this, $"批量任务结束：{summary}");
+
+        if (settings.OpenOutputFolderOnFinish)
+        {
+            var folder = string.IsNullOrWhiteSpace(settings.OutputDirectory)
+                ? jobs.FirstOrDefault(j => j.Stage == JobStage.Completed)?.OutputPath
+                : settings.OutputDirectory;
+            CompletionNotifier.OpenFolder(folder);
+        }
+
+        if (settings.NotifyOnFinish) CompletionNotifier.ShowToast("批量任务完成", summary);
+
+        if (settings.WebhookEnabled && !string.IsNullOrWhiteSpace(settings.WebhookUrl))
+        {
+            var payload = new
+            {
+                total = jobs.Count,
+                completed,
+                failed,
+                cancelled,
+                outputs = jobs.Select(j => new { file = j.FilePath, output = j.OutputPath, stage = j.Stage.ToString() }).ToList()
+            };
+            var ok = await CompletionNotifier.PostWebhookAsync(settings, "batch.completed", payload);
+            StatusChanged?.Invoke(this, ok ? "webhook 通知已发送" : "webhook 通知失败（详见日志）");
+        }
+    }
+
+    private static T? UiFunc<T>(Func<T?> func)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) return func();
+        return dispatcher.Invoke(func);
     }
 
     private static void Ui(Action action)

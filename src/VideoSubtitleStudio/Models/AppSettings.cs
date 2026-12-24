@@ -101,6 +101,14 @@ public sealed class AppSettings
     /// <summary>翻译缓存最大条数（0 表示不限）</summary>
     public int CacheMaxEntries { get; set; } = 200000;
 
+    // 完成后动作
+    public bool OpenOutputFolderOnFinish { get; set; }
+    public bool NotifyOnFinish { get; set; } = true;
+    public bool WebhookEnabled { get; set; }
+    public string WebhookUrl { get; set; } = string.Empty;
+    /// <summary>单任务成功后直接在资源管理器中定位输出文件</summary>
+    public bool RevealEachOutput { get; set; }
+
     public static string SettingsDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoSubtitleStudio");
 
