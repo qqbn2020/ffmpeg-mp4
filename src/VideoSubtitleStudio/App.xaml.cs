@@ -13,6 +13,11 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         SubtitleParser.EnsureCodePages();
         var startupCheck = e.Args.Any(a => string.Equals(a, "--startupcheck", StringComparison.OrdinalIgnoreCase));
+        // 自检类运行不读写用户真实会话队列（避免测试文件混入用户的待办列表）
+        if (e.Args.Any(a => a.StartsWith("--selftest", StringComparison.OrdinalIgnoreCase) ||
+                            a.StartsWith("--uicheck", StringComparison.OrdinalIgnoreCase) ||
+                            a.StartsWith("--e2etest", StringComparison.OrdinalIgnoreCase)))
+            ViewModels.MainViewModel.SuppressSessionPersistence = true;
         DispatcherUnhandledException += (_, args) =>
         {
             var log = Path.Combine(Path.GetTempPath(), "vss-startup-error.txt");
@@ -122,6 +127,16 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        var dumpIndex = Array.FindIndex(e.Args, a => string.Equals(a, "--uidump", StringComparison.OrdinalIgnoreCase));
+        if (dumpIndex >= 0 && dumpIndex + 1 < e.Args.Length)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = RunUiDumpAsync(e.Args[dumpIndex + 1]);
+            return;
+        }
+
+        // 主题必须在窗口构造前应用，否则控件会先按浅色解析画笔，深色下部分控件不跟随
+        try { ThemeManager.Apply(AppSettings.Load().Theme); } catch { }
         new MainWindow().Show();
     }
 
@@ -239,9 +254,52 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private async Task RunUiCheckAsync()
+    private static System.Windows.Controls.Button? FindButton(DependencyObject root, string content)
     {
-        var report = new StringBuilder();
+        if (root is System.Windows.Controls.Button b && b.Content is string s && s.Contains(content)) return b;
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var found = FindButton(System.Windows.Media.VisualTreeHelper.GetChild(root, i), content);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    /// <summary>把主窗口内容渲染成 PNG（不受窗口遮挡/DPI 虚拟化影响，用于界面自查）。</summary>
+    private async Task RunUiDumpAsync(string path)
+    {
+        try
+        {
+            ViewModels.MainViewModel.SuppressSessionPersistence = false;
+            var win = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = 40, Top = 40 };
+            win.Show();
+            await Task.Delay(7000);
+            var root = (FrameworkElement)win.Content;
+            root.Measure(new Size(root.ActualWidth, root.ActualHeight));
+            root.Arrange(new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            root.UpdateLayout();
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96,
+                System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(root);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using (var fs = File.Create(path)) encoder.Save(fs);
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "vss-uidump.txt"), path + Environment.NewLine);
+        }
+        catch (Exception ex)
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "vss-uidump.txt"), "ERR " + ex + Environment.NewLine);
+        }
+        finally
+        {
+            Shutdown();
+        }
+    }
+
+    private async Task RunUiCheckAsync()
+    {        var report = new StringBuilder();
         var ok = false;
         try
         {
@@ -257,6 +315,22 @@ public partial class App : System.Windows.Application
             await Task.Delay(800);
             report.AppendLine($"MAIN_TITLE={main.Title}");
             report.AppendLine($"MAIN_VISIBLE={main.IsVisible}");
+            report.AppendLine($"MAIN_SIZE={main.ActualWidth}x{main.ActualHeight} " +
+                              $"workarea={SystemParameters.WorkArea.Width}x{SystemParameters.WorkArea.Height} " +
+                              $"dpi={System.Windows.Media.VisualTreeHelper.GetDpi(main).DpiScaleX:F2}");
+
+            // 深色主题：确认画笔可以正常切换
+            Services.ThemeManager.Apply("Dark");
+            await Task.Delay(200);
+            var surface = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["Surface"];
+            var flat = FindButton(main, "添加文件");
+            report.AppendLine($"THEME surface={surface.Color} flat_bg={(flat?.Background as System.Windows.Media.SolidColorBrush)?.Color}");
+            Services.ThemeManager.Apply("Light");
+            await Task.Delay(200);
+            if (surface.Color != System.Windows.Media.Color.FromRgb(0x1B, 0x1E, 0x24))
+                throw new InvalidOperationException("深色主题没有把画布切成深色");
+            Services.ThemeManager.Apply("Light");
+            await Task.Delay(200);
             var trWin = new TranslationWindow(new TranslationSettings()) { Owner = main };
             trWin.Show();
             await Task.Delay(500);
@@ -307,6 +381,38 @@ public partial class App : System.Windows.Application
             vm!.IsListView = true;
             await Task.Delay(300);
             report.AppendLine($"LISTVIEW={vm.IsListView} CARDVIEW={vm.IsCardView}");
+
+            // 选择视频后应立刻在列表里出现：加一个真实文件，检查列表行数
+            var demoFile = Path.Combine(Path.GetTempPath(), "vss-uicheck-demo.mp4");
+            if (!File.Exists(demoFile)) await File.WriteAllBytesAsync(demoFile, new byte[1024]);
+            vm.DropPaths(new[] { demoFile });
+            await Task.Delay(800);
+            var listView = main.FindName("JobList") as System.Windows.Controls.ListView;
+            report.AppendLine($"AFTER_ADD total={vm.TotalCount} listview_visible={vm.IsListView} rows={listView?.Items.Count} " +
+                              $"hasnojobs={vm.HasNoJobs}");
+            if (vm.TotalCount < 1 || (listView?.Items.Count ?? 0) < 1)
+                throw new InvalidOperationException("选择视频后任务列表没有出现条目");
+
+            // 选中一行后右侧详情抽屉应出现并可保存
+            if (listView is not null) listView.SelectedIndex = 0;
+            await Task.Delay(500);
+            var drawer = main.FindName("DrawerPanel") as System.Windows.FrameworkElement;
+            var drawerTitle = main.FindName("DrawerTitle") as System.Windows.Controls.TextBlock;
+            report.AppendLine($"DRAWER visible={drawer?.Visibility} title={drawerTitle?.Text} selected={vm.SelectedJob?.FileName}");
+            if (drawer is null || drawer.Visibility != System.Windows.Visibility.Visible || string.IsNullOrWhiteSpace(drawerTitle?.Text))
+                throw new InvalidOperationException("选中任务后右侧详情抽屉没有显示");
+
+            if (main.FindName("FmtMkv") is System.Windows.Controls.RadioButton mkv)
+            {
+                mkv.IsChecked = true;
+                main.GetType().GetMethod("SaveDrawer_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    ?.Invoke(main, new object?[] { main, new System.Windows.RoutedEventArgs() });
+                await Task.Delay(200);
+                report.AppendLine($"DRAWER_SAVE summary={vm.SelectedJob?.SettingsSummary} has_own={vm.SelectedJob?.HasOwnSettings}");
+                if (vm.SelectedJob?.HasOwnSettings != true || !(vm.SelectedJob!.SettingsSummary.Contains("MKV")))
+                    throw new InvalidOperationException("详情面板保存没有写回任务级设置");
+            }
+
             vm.IsListView = false;
             await Task.Delay(200);
 

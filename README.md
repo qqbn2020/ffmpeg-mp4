@@ -19,7 +19,8 @@ Windows 单文件 exe 的视频批量转换 + 字幕处理后压制 + AI 字幕�
 - **画质与体积预估**：状态栏显示预计剩余时间与输出体积（含已完成真实大小与按历史压缩比推算的预计值）；「画质对比」按当前设置真实编码 2 秒样本，与原始画面同帧左右对比。
 - **命名预设**：内置 B站 1080p / 手机 720p / 高画质收藏 / 归档重封装 四套，可另存自定义预设（只套用转换参数，不动输出目录与命名）、随时删除。
 - **硬件编码探测**：设置窗口直接显示本机 NVENC / AMF / QSV 是否编入且驱动可用（0.2 秒真实试编码验证），失败原因一并显示。
-- **界面**：浅色/深色主题切换（记忆到设置）、关闭窗口可最小化到托盘、常用快捷键（空格启停、Ctrl+A 全选、Del 移除选中、Ctrl+O 添加文件、F5 开始全部）、日志窗口一键「搜索此错误」、可指定外部 FFmpeg 目录替换内置引擎。
+- **界面（方案 B：顶部工具栏 + 右侧详情抽屉）**：顶部标题栏（引擎状态、深浅色、全局设置、关于）→ 主操作工具栏（开始全部/暂停派发/恢复/取消/重试失败 + 并发）→ 次工具栏（添加、对选中操作、视图切换、默认字幕/翻译、清单与报告）→ 左侧任务表格 + 右侧 330px 任务详情抽屉。选中任意任务，右侧抽屉直接改该任务的输出格式（分段按钮）、CRF 滑块、目标体积、分辨率、音频、裁剪起止，并可进入「本任务字幕/翻译」与完整设置；底部「保存到本任务 / 跟随全局 / 只跑这个」。默认就是列表（表格）视图；浅色/深色主题、托盘、快捷键（空格、Ctrl+A、Del、Ctrl+O、F5、Esc）、拖拽排序、日志窗口一键「搜索此错误」、可指定外部 FFmpeg 目录。
+  界面截图：[浅色](docs/ui-scheme-b-light.png) / [深色](docs/ui-scheme-b-dark.png)。
 - **完成后动作**：批量结束后桌面提示、打开输出目录、单任务成功后定位输出文件、POST JSON webhook。
 - **交付物**：任务清单 JSON 导入/导出、CSV 汇总报告、内置预览播放器、运行日志。
 
@@ -68,8 +69,9 @@ publish\VideoSubtitleStudio.exe --selftest7     # 字幕偏移 / 译文断行与
 publish\VideoSubtitleStudio.exe --selftest8     # CLI 转换与参数校验 / webhook 与批量完成动作
 publish\VideoSubtitleStudio.exe --selftest9     # 单任务独立设置（同批次各自格式/分辨率/裁剪互不影响）
 publish\VideoSubtitleStudio.exe --selftest10    # 单任务启动/挂起、队列排序、预设、主题、画质对比取样、硬件探测
-publish\VideoSubtitleStudio.exe --uicheck       # 各窗口渲染
+publish\VideoSubtitleStudio.exe --uicheck       # 各窗口渲染 + 列表行数 + 详情抽屉保存
 publish\VideoSubtitleStudio.exe --startupcheck  # 主窗口启动
+publish\VideoSubtitleStudio.exe --uidump <png>  # 把主窗口内容渲染成 PNG（截屏排错用）
 publish\VideoSubtitleStudio.exe --e2etest       # 真实 Ollama 模型端到端（需本机 11434 可用）
 ```
 

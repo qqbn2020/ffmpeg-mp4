@@ -29,6 +29,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public MainViewModel()
     {
         _settings = AppSettings.Load();
+        _isListView = _settings.UseListView;
         AddFilesCommand = new RelayCommand(AddFiles);
         AddFolderCommand = new RelayCommand(AddFolder);
         StartCommand = new RelayCommand(() => _scheduler?.Start(), () => IsEngineReady);
@@ -68,7 +69,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             StatusMessage = ThemeManager.Current == "Dark" ? "已切换到深色主题" : "已切换到浅色主题";
             AppendGlobalLog(StatusMessage);
         });
-        SetViewCommand = new RelayCommand(p => IsListView = p is string s && s == "list");
+        SetViewCommand = new RelayCommand(p =>
+        {
+            IsListView = p is string s && s == "list";
+            _settings.UseListView = IsListView;
+            _settings.Save();
+        });
         SetStatusFilterCommand = new RelayCommand(p => { if (p is string s) StatusFilter = s; });
         SetStageFilterCommand = new RelayCommand(p => { if (p is string s) StageFilter = s; });
         ClearCompletedCommand = new RelayCommand(() => _scheduler?.ClearCompleted());
@@ -88,7 +94,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<JobItem> Jobs => _scheduler?.Jobs ?? new ObservableCollection<JobItem>();
 
-    public ICollectionView? FilteredJobs { get; private set; }
+    private ICollectionView? _filteredJobs;
+
+    /// <summary>界面绑定的任务视图；初始化时必须通知，否则绑定会一直停在 null（列表空白）。</summary>
+    public ICollectionView? FilteredJobs
+    {
+        get => _filteredJobs;
+        private set
+        {
+            _filteredJobs = value;
+            OnPropertyChanged();
+        }
+    }
 
     public bool IsEngineReady
     {
@@ -130,6 +147,50 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>关闭窗口时是否最小化到托盘</summary>
     public bool MinimizeToTray => _settings.MinimizeToTray;
+
+    /// <summary>当前全局设置（右侧详情面板用来显示"跟随全局"的取值）</summary>
+    public AppSettings GlobalSettings => _settings;
+
+    /// <summary>右侧详情面板「保存到本任务」</summary>
+    public void ApplyDrawerSettings(JobItem job, AppSettings settings)
+    {
+        job.SettingsOverride = settings;
+        job.AppendLog($"详情面板保存转换设置：{job.SettingsSummary}");
+        StatusMessage = $"{job.FileName} 已保存独立转换设置：{job.SettingsSummary}";
+        AppendGlobalLog(StatusMessage);
+    }
+
+    /// <summary>右侧详情面板「跟随全局」</summary>
+    public void ClearJobSettings(JobItem job)
+    {
+        job.SettingsOverride = null;
+        job.AppendLog("已清除独立转换设置，改为跟随全局");
+        StatusMessage = $"{job.FileName} 已恢复跟随全局转换设置";
+        AppendGlobalLog(StatusMessage);
+    }
+
+    public void OpenOutputDirectory()
+    {
+        var dir = _settings.OutputDirectory;
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+            var last = Jobs.LastOrDefault(j => !string.IsNullOrWhiteSpace(j.OutputPath) && File.Exists(j.OutputPath));
+            if (last is not null) dir = Path.GetDirectoryName(last.OutputPath) ?? string.Empty;
+        }
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            StatusMessage = "还没有可打开的输出目录：请先在「全局设置」里指定输出目录，或等一个任务完成";
+            return;
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = "打开输出目录失败：" + ex.Message;
+        }
+    }
 
     /// <summary>预计剩余时间：运行中任务的 ETA + 未开始任务按已完成任务的平均耗时推算</summary>
     public string RemainingText
@@ -281,35 +342,65 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void DropPaths(IEnumerable<string> paths)
     {
-        if (!IsEngineReady) return;
+        if (!EnsureEngineReadyForAdding()) return;
         var files = new List<string>();
+        var added = 0;
         foreach (var path in paths)
         {
-            if (Directory.Exists(path)) _scheduler?.EnqueueFolder(path, recursive: true);
+            if (Directory.Exists(path)) added += _scheduler?.EnqueueFolder(path, recursive: true) ?? 0;
             else if (File.Exists(path)) files.Add(path);
         }
-        if (files.Count > 0) _scheduler?.EnqueueFiles(files);
+        if (files.Count > 0) added += _scheduler?.EnqueueFiles(files) ?? 0;
+        ReportAddResult(added);
         RefreshAggregates();
+    }
+
+    private bool EnsureEngineReadyForAdding()
+    {
+        if (IsEngineReady) return true;
+        StatusMessage = "内置引擎还在初始化，请等状态变成「引擎已就绪」后再添加文件";
+        return false;
+    }
+
+    private void ReportAddResult(int added)
+    {
+        if (added > 0)
+        {
+            StatusMessage = $"已加入队列 {added} 个视频（共 {TotalCount} 个任务）";
+            AppendGlobalLog(StatusMessage);
+            return;
+        }
+        StatusMessage = "没有新增任务：所选文件可能重复、不是视频，或已被跳过";
+        AppendGlobalLog(StatusMessage);
     }
 
     private void AddFiles()
     {
-        if (!IsEngineReady) return;
+        if (!EnsureEngineReadyForAdding()) return;
         var dlg = new OpenFileDialog
         {
             Multiselect = true,
             Title = "选择视频文件",
             Filter = "视频文件|*.mp4;*.mkv;*.mov;*.avi;*.webm;*.m4v;*.ts;*.flv;*.wmv;*.mpg;*.mpeg|所有文件|*.*"
         };
-        if (dlg.ShowDialog() == true) _scheduler?.EnqueueFiles(dlg.FileNames);
+        var added = 0;
+        if (dlg.ShowDialog() != true)
+        {
+            RefreshAggregates();
+            return;
+        }
+        added = _scheduler?.EnqueueFiles(dlg.FileNames) ?? 0;
+        ReportAddResult(added);
         RefreshAggregates();
     }
 
     private void AddFolder()
     {
-        if (!IsEngineReady) return;
+        if (!EnsureEngineReadyForAdding()) return;
         using var dlg = new WinForms.FolderBrowserDialog { Description = "选择视频文件夹（含子目录）" };
-        if (dlg.ShowDialog() == WinForms.DialogResult.OK) _scheduler?.EnqueueFolder(dlg.SelectedPath, true);
+        var added = 0;
+        if (dlg.ShowDialog() == WinForms.DialogResult.OK) added = _scheduler?.EnqueueFolder(dlg.SelectedPath, true) ?? 0;
+        ReportAddResult(added);
         RefreshAggregates();
     }
 
@@ -468,7 +559,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         get => _isListView;
         set { if (Set(ref _isListView, value)) OnPropertyChanged(nameof(IsCardView)); }
     }
-
     public bool IsCardView => !_isListView;
 
     public void RefreshSelectionState()
@@ -661,12 +751,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private static string SessionPath => Path.Combine(AppSettings.SettingsDirectory, "session.json");
 
+    /// <summary>自检 / UI 检查时关闭会话恢复与写盘，避免污染用户真实队列。</summary>
+    public static bool SuppressSessionPersistence { get; set; }
+
     private void RestoreSession()
     {
+        if (SuppressSessionPersistence) return;
         if (!File.Exists(SessionPath)) return;
         try
         {
             var entries = JobListSerializer.ImportManifest(SessionPath);
+            // 过滤掉自检遗留的临时素材，避免测试文件出现在用户队列里
+            entries = entries.Where(en =>
+            {
+                var name = Path.GetFileName(en.FilePath);
+                return !(name.StartsWith("vss-", StringComparison.OrdinalIgnoreCase) &&
+                         en.FilePath.Contains(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase));
+            }).ToList();
             var added = entries.Count > 0 ? _scheduler?.EnqueueManifest(entries) ?? 0 : 0;
             if (added > 0)
             {
@@ -686,6 +787,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void SaveSession()
     {
+        if (SuppressSessionPersistence) return;
         if (!IsEngineReady || _scheduler is null) return;
         try
         {

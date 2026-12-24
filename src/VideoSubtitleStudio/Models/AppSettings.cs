@@ -118,6 +118,9 @@ public sealed class AppSettings
     /// <summary>关闭主窗口时最小化到系统托盘（而不是退出）</summary>
     public bool MinimizeToTray { get; set; }
 
+    /// <summary>任务列表默认用表格（列表）视图，false 则用卡片视图</summary>
+    public bool UseListView { get; set; } = true;
+
     public static string SettingsDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoSubtitleStudio");
 
@@ -204,6 +207,7 @@ public sealed class AppSettings
         FfmpegDirectory = o.FfmpegDirectory;
         Theme = o.Theme;
         MinimizeToTray = o.MinimizeToTray;
+        UseListView = o.UseListView;
     }
 
     public AppSettings Clone()

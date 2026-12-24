@@ -34,7 +34,15 @@ public static class ThemeManager
         var app = Application.Current;
         if (app is null) return;
         foreach (var (key, colors) in Palette)
-            app.Resources[key] = Brush(dark ? colors.Dark : colors.Light);
+        {
+            var target = Color(dark ? colors.Dark : colors.Light);
+            // 就地改颜色：同一个 Brush 实例被所有控件共享，改 Color 才能保证
+            // 已经解析过画笔的控件（样式里的 Setter 等）也跟着变，避免深色下残留浅色控件
+            if (app.Resources[key] is SolidColorBrush existing && !existing.IsFrozen)
+                existing.Color = target;
+            else
+                app.Resources[key] = new SolidColorBrush(target);
+        }
     }
 
     public static void Toggle()
@@ -42,10 +50,6 @@ public static class ThemeManager
         Apply(Current == "Dark" ? "Light" : "Dark");
     }
 
-    private static SolidColorBrush Brush(string hex)
-    {
-        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        brush.Freeze();
-        return brush;
-    }
+    private static Color Color(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 }
+
