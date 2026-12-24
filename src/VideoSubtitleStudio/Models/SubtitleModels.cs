@@ -45,7 +45,8 @@ public sealed class SubtitleStyle
         var size = Math.Clamp(FontSize, 8, 120);
         var alignment = Alignment is >= 1 and <= 9 ? Alignment : 2;
         return "Style: Default," + font + "," + size + "," +
-               ToAssColor(PrimaryColor) + "," + ToAssColor(OutlineColor) + "," + ToAssColor(OutlineColor, 128) + "," +
+               ToAssColor(PrimaryColor) + "," + ToAssColor(PrimaryColor) + "," +
+               ToAssColor(OutlineColor) + "," + ToAssColor(OutlineColor, 128) + "," +
                (Bold ? "-1" : "0") + ",0,0,0,100,100,0,0,1," +
                Math.Clamp(Outline, 0, 10) + "," + Math.Clamp(Shadow, 0, 10) + "," +
                alignment + ",20,20," + Math.Clamp(MarginV, 0, 200) + ",1";

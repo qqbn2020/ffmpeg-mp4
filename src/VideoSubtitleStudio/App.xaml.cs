@@ -37,6 +37,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args.Any(a => string.Equals(a, "--e2etest", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = E2ETestRunner.RunAsync();
+            return;
+        }
+
         if (e.Args.Any(a => string.Equals(a, "--selftest4", StringComparison.OrdinalIgnoreCase)))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
