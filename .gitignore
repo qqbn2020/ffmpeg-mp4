@@ -1,0 +1,23 @@
+# 构建产物
+bin/
+obj/
+publish/
+*.user
+
+# 便携工具（ffmpeg / ffprobe / opencc）体积大，不入库
+tools/*.exe
+tools/*.zip
+tools/_x/
+
+# 内置引擎资源（由 tools 下的 exe 压缩生成，单个几十 MB，GitHub 会拒收）
+src/SubtitleStudio/Assets/*.bin
+
+# 测试产物
+samples/out/
+samples/out2/
+samples/twout/
+samples/*.png
+samples/*.srt
+
+# 日志与临时
+*.log

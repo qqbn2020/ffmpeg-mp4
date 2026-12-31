@@ -1,0 +1,46 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- ============ 浅色：冷灰底 + 靛蓝主色 ============ -->
+    <Color x:Key="AccentColor">#2F6BFF</Color>
+
+    <SolidColorBrush x:Key="WindowBrush" Color="#EEF1F6"/>
+    <SolidColorBrush x:Key="ScrimBrush" Color="#F6F8FB"/>
+    <SolidColorBrush x:Key="LayerBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="LayerAltBrush" Color="#F4F6FA"/>
+    <SolidColorBrush x:Key="InsetBrush" Color="#F7F9FC"/>
+    <SolidColorBrush x:Key="HoverBrush" Color="#EFF3FA"/>
+    <SolidColorBrush x:Key="PressedBrush" Color="#E4EAF5"/>
+    <SolidColorBrush x:Key="SelectedBrush" Color="#EAF1FF"/>
+
+    <SolidColorBrush x:Key="StrokeBrush" Color="#E3E8EF"/>
+    <SolidColorBrush x:Key="StrokeSoftBrush" Color="#EDF1F6"/>
+    <SolidColorBrush x:Key="StrokeStrongBrush" Color="#CDD6E3"/>
+
+    <SolidColorBrush x:Key="Text1Brush" Color="#141A23"/>
+    <SolidColorBrush x:Key="Text2Brush" Color="#55627A"/>
+    <SolidColorBrush x:Key="Text3Brush" Color="#93A0B5"/>
+
+    <SolidColorBrush x:Key="AccentBrush" Color="#2F6BFF"/>
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#1F55E0"/>
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#E7EFFF"/>
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFF"/>
+    <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#2F6BFF" Offset="0"/>
+        <GradientStop Color="#5B8CFF" Offset="1"/>
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="OkBrush" Color="#16A34A"/>
+    <SolidColorBrush x:Key="OkSoftBrush" Color="#E4F7EC"/>
+    <SolidColorBrush x:Key="WarnBrush" Color="#D97706"/>
+    <SolidColorBrush x:Key="WarnSoftBrush" Color="#FDF1DF"/>
+    <SolidColorBrush x:Key="ErrBrush" Color="#DC2626"/>
+    <SolidColorBrush x:Key="ErrSoftBrush" Color="#FDECEC"/>
+    <SolidColorBrush x:Key="PurpleBrush" Color="#7C4DFF"/>
+
+    <SolidColorBrush x:Key="ShadowBrush" Color="#2216233A"/>
+    <sys:Double x:Key="BaseFontSize">13</sys:Double>
+
+</ResourceDictionary>

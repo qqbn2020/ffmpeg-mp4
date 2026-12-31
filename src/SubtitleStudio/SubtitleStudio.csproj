@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SubtitleStudio</AssemblyName>
+    <RootNamespace>SubtitleStudio</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+    <Company>SubtitleStudio</Company>
+    <Product>字幕压制工作台</Product>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <NeutralLanguage>zh-CN</NeutralLanguage>
+    <DebugType>portable</DebugType>
+    <AnalysisLevel>none</AnalysisLevel>
+  </PropertyGroup>
+
+  <!-- 发布单文件：dotnet publish -c Release -r win-x64 /p:PublishSingleFile=true -->
+
+  <!--
+    内置 FFmpeg：Assets 目录下有 Brotli 压缩好的 ffmpeg.bin / ffprobe.bin 时才嵌入，
+    没有就是不含引擎的瘦身版（依旧会去 tools 目录或 PATH 找）。
+    生成资源的命令见 README 的「内置引擎」一节；这两个 .bin 不入库（体积上百 MB）。
+  -->
+  <ItemGroup Condition="Exists('Assets\ffmpeg.bin') AND Exists('Assets\ffprobe.bin')">
+    <EmbeddedResource Include="Assets\ffmpeg.bin" LogicalName="Assets.ffmpeg.bin" />
+    <EmbeddedResource Include="Assets\ffprobe.bin" LogicalName="Assets.ffprobe.bin" />
+  </ItemGroup>
+
+  <!-- 内置繁简词典（约 22KB，来自 OpenCC 官方表，Apache-2.0，见 NOTICE-OpenCC-Data.txt） -->
+  <ItemGroup Condition="Exists('Assets\zht2s.bin')">
+    <EmbeddedResource Include="Assets\zht2s.bin" LogicalName="Assets.zht2s.bin" />
+  </ItemGroup>
+
+</Project>
