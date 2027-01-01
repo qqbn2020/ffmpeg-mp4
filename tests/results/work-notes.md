@@ -181,3 +181,18 @@ UI 显示可用 "简体中文"、"English"、"日本語" 等本地名；内部 c
 - [x] .gitignore 增加 tests/**/bin|obj、tests/.runtime、tests/results/e2e、*.json、ui-*、h-probe、copy-fixed、audio-fixed。
 - [ ] Ollama kaelri/hy-mt2:7b-q4_K_M：拉到 99% 卡住（partial 4624648896 字节，manifest 空，ollama list 空），proc_171 仍在跑；若最终未完成，README 已如实写“7B 逐行实测待补”。
 - [ ] git add/commit/push + shutdown /s /t 30。
+
+## 进度 v5（2026-01-01 10:30）
+- [x] 按用户引导改装腾讯混元 Hy-MT3-7B-GGUF（魔搭 Tencent-Hunyuan/Hy-MT3-7B-GGUF）：
+  - 下载 Hy-MT3-7B-Q4_K_M.gguf（5,145,531,232 字节，sha256 e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9 与官方一致），经 Modelfile ollama create hy-mt3:7b-q4_K_M 注册成功（7.5B / Q4_K_M）。
+- [x] 关键发现：hy-mt 系列只认官方模板，中文指令/编号批量指令→返回空串（eval_count=1）；官方英文 "Translate the following text into … Note that you should only output the translated result without any additional explanation:" 正常。带语境用官方 [Background Information]/[Source Text] 模板。
+- [x] TranslationService.cs：+IsHunyuan()（模型名含 hy-mt/hunyuan 时走官方模板）；+带语境背景信息模板；Ollama 超时 Math.Max(cfg.TimeoutSec, 180)；+ScrubAnswer()（清 ｜hy_...｜ 标记/半截尖括号/角色扮演/未翻译英文）；cacheScope 末尾加 p3 提示词版本，旧缓存失效。
+- [x] LanguageCatalog.cs：+EnglishName()。
+- [x] 默认模型名：AppSettings _aiModel="hy-mt3:7b-q4_K_M"；SettingsWindow 推荐文案更新；settings.json 也改了 AiModel=hy-mt3:7b-q4_K_M、TimeoutSec=60。
+- [x] 实测（ol-clip.mkv 17s/12 行，--bilingual --resolution 720）：
+  - hy-mt2:7b（旧）：12 行里 7 行空响应/超时回退原文，2m49s；chinese prompt 空串。
+  - hy-mt3:7b 无语境：12/12 成功 1m24s，首行 17.9s 冷加载。
+  - hy-mt3:7b 官方背景信息模板带语境：12/12 成功 1m42s，4.0~8.4s/行，译文更贴原文；双语硬字幕烧录确认（中文上/英文下）。
+- [x] README 更新（Hy-MT3-7B-GGUF 下载/导入命令、实测表、提示词说明、超时说明）。
+- [x] git commit bfdf814 + push origin main 成功（git config user.name/email 设为 qqbn/1445023846@qq.com；push 要 HOME=/c/Users/admin 才能读到 .ssh）。
+- [ ] shutdown /s /t 30。
