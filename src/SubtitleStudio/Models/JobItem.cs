@@ -124,6 +124,9 @@ public sealed class JobItem : ObservableObject
     private bool _limitRes = true;
     public bool LimitResolution { get => _limitRes; set => Set(ref _limitRes, value); }
 
+    private string _resolutionPreset = ResolutionPresets.Default;
+    public string ResolutionPreset { get => _resolutionPreset; set => Set(ref _resolutionPreset, value); }
+
     private int _maxWidth = 1920;
     public int MaxWidth { get => _maxWidth; set => Set(ref _maxWidth, value); }
 
@@ -160,11 +163,40 @@ public sealed class JobItem : ObservableObject
     private bool _translate = true;
     public bool TranslateSubtitle { get => _translate; set => Set(ref _translate, value); }
 
+    private string _targetLanguage = LanguageCatalog.Default;
+    public string TargetLanguage { get => _targetLanguage; set => Set(ref _targetLanguage, value); }
+
+    private bool _bilingual;
+    public bool Bilingual { get => _bilingual; set => Set(ref _bilingual, value); }
+
+    private string _bilingualTop = "primary";
+    public string BilingualTop { get => _bilingualTop; set => Set(ref _bilingualTop, value); }
+
+    private string _externalSubtitlePath = "";
+    public string ExternalSubtitlePath { get => _externalSubtitlePath; set => Set(ref _externalSubtitlePath, value); }
+
+    public bool HasExternalSubtitle => !string.IsNullOrWhiteSpace(_externalSubtitlePath);
+
     private string _subFont = "KaiTi";
     public string SubFont { get => _subFont; set => Set(ref _subFont, value); }
 
     private int _subFontSize = 20;
     public int SubFontSize { get => _subFontSize; set => Set(ref _subFontSize, value); }
+
+    private string _subPrimaryColor = "#FFFFFF";
+    public string SubPrimaryColor { get => _subPrimaryColor; set => Set(ref _subPrimaryColor, value); }
+
+    private string _subSecondaryColor = "#FFE066";
+    public string SubSecondaryColor { get => _subSecondaryColor; set => Set(ref _subSecondaryColor, value); }
+
+    private string _subOutlineColor = "#000000";
+    public string SubOutlineColor { get => _subOutlineColor; set => Set(ref _subOutlineColor, value); }
+
+    private int _subOutlineWidth = 2;
+    public int SubOutlineWidth { get => _subOutlineWidth; set => Set(ref _subOutlineWidth, value); }
+
+    private int _subMarginV = 28;
+    public int SubMarginV { get => _subMarginV; set => Set(ref _subMarginV, value); }
 
     private int _wrapWidth = 50;
     public int WrapWidth { get => _wrapWidth; set => Set(ref _wrapWidth, value); }
@@ -179,10 +211,24 @@ public sealed class JobItem : ObservableObject
     private int? _contextLines;
     public int? ContextLines { get => _contextLines; set => Set(ref _contextLines, ClampCtx(value)); }
 
-    public int EffBatch(AppSettings s) => _batchSize is > 0 ? _batchSize.Value : Math.Max(1, s.BatchSize);
+    public int EffBatch(AppSettings s) => _batchSize is > 0 ? _batchSize.Value : (s.BatchSize > 0 ? s.BatchSize : 2000);
     public int EffContext(AppSettings s) => _contextLines is >= 0 ? _contextLines.Value : Math.Max(0, s.ContextLines);
 
-    private static int? ClampBatch(int? v) => v is null or <= 0 ? v : (v > 50 ? 50 : v);
+    /// <summary>最终字幕语言（规范代码，空则回退简体中文）。</summary>
+    public string EffTargetLanguage => LanguageCatalog.Normalize(_targetLanguage) is { Length: > 0 } c ? c : LanguageCatalog.Default;
+
+    /// <summary>生效的输出分辨率：关掉限制或选「原画」时返回 (0,0)。</summary>
+    public (int W, int H) EffResolution()
+    {
+        if (!_limitRes) return (0, 0);
+        var preset = ResolutionPresets.Normalize(_resolutionPreset);
+        if (preset == "source") return (0, 0);
+        var size = ResolutionPresets.Size(preset);
+        if (size.W > 0) return size;
+        return _maxWidth > 0 && _maxHeight > 0 ? (_maxWidth, _maxHeight) : (0, 0);
+    }
+
+    private static int? ClampBatch(int? v) => v is null or <= 0 ? v : (v > 2000 ? 2000 : v);
     private static int? ClampCtx(int? v) => v is null || v < 0 ? v : (v > 20 ? 20 : v);
 
     private int _videoTrackIndex = -1;
@@ -220,6 +266,7 @@ public sealed class JobItem : ObservableObject
         _preset = s.EncodePreset;
         _crf = s.Crf;
         _limitRes = s.LimitResolution;
+        _resolutionPreset = s.ResolutionPreset;
         _maxWidth = s.MaxWidth;
         _maxHeight = s.MaxHeight;
         _targetSize = s.TargetSizeMB?.ToString() ?? "";
@@ -232,8 +279,17 @@ public sealed class JobItem : ObservableObject
         _threads = s.Threads;
         _burn = s.BurnSubtitle;
         _translate = s.TranslateSubtitle;
+        _targetLanguage = s.TargetLanguage;
+        _bilingual = s.Bilingual;
+        _bilingualTop = s.BilingualTop;
+        _externalSubtitlePath = s.ExternalSubtitlePath;
         _subFont = s.SubFont;
         _subFontSize = s.SubFontSize;
+        _subPrimaryColor = s.SubPrimaryColor;
+        _subSecondaryColor = s.SubSecondaryColor;
+        _subOutlineColor = s.SubOutlineColor;
+        _subOutlineWidth = s.SubOutlineWidth;
+        _subMarginV = s.SubMarginV;
         _wrapWidth = s.WrapWidth;
         _subOffset = s.SubOffsetSec;
         _batchSize = null;
@@ -254,10 +310,13 @@ public sealed class JobItem : ObservableObject
         foreach (var n in new[]
         {
             nameof(TargetFormat), nameof(VideoCodec), nameof(Preset), nameof(Crf), nameof(CrfText),
-            nameof(LimitResolution), nameof(MaxWidth), nameof(MaxHeight), nameof(TargetSize),
+            nameof(LimitResolution), nameof(ResolutionPreset), nameof(MaxWidth), nameof(MaxHeight), nameof(TargetSize),
             nameof(AudioMode), nameof(AudioBitrateK), nameof(BurnSubtitle), nameof(TranslateSubtitle),
+            nameof(TargetLanguage), nameof(Bilingual), nameof(BilingualTop), nameof(ExternalSubtitlePath), nameof(HasExternalSubtitle),
             nameof(TwoPassEnabled), nameof(FaststartEnabled), nameof(KeepMetadata), nameof(KeepChapters),
-            nameof(SubFont), nameof(SubFontSize), nameof(WrapWidth), nameof(SubOffsetSec),
+            nameof(SubFont), nameof(SubFontSize), nameof(SubPrimaryColor), nameof(SubSecondaryColor),
+            nameof(SubOutlineColor), nameof(SubOutlineWidth), nameof(SubMarginV),
+            nameof(WrapWidth), nameof(SubOffsetSec),
             nameof(BatchSize), nameof(ContextLines),
             nameof(VideoTrackIndex), nameof(AudioTrackIndex), nameof(SubTrackIndex),
             nameof(ClipStart), nameof(ClipDuration), nameof(ExtraArgs), nameof(OutputOverride), nameof(IsCustom),

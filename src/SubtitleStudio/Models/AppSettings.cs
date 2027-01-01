@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 using SubtitleStudio.Mvvm;
 
 namespace SubtitleStudio.Models;
@@ -52,6 +52,10 @@ public sealed class AppSettings : ObservableObject
     private bool _limitResolution = true;
     public bool LimitResolution { get => _limitResolution; set => Set(ref _limitResolution, value); }
 
+    /// <summary>输出分辨率预设：source 原画 / 2160 / 1440 / 1080（默认）/ 720 / 480。</summary>
+    private string _resolutionPreset = ResolutionPresets.Default;
+    public string ResolutionPreset { get => _resolutionPreset; set => Set(ref _resolutionPreset, value); }
+
     private int _maxWidth = 1920;
     public int MaxWidth { get => _maxWidth; set => Set(ref _maxWidth, value); }
 
@@ -91,11 +95,44 @@ public sealed class AppSettings : ObservableObject
     private bool _translateSubtitle = true;
     public bool TranslateSubtitle { get => _translateSubtitle; set => Set(ref _translateSubtitle, value); }
 
+    /// <summary>最终字幕语言：zh-Hans / zh-Hant / en / ja …（见 LanguageCatalog）。源字幕已是该语言时自动跳过翻译。</summary>
+    private string _targetLanguage = LanguageCatalog.Default;
+    public string TargetLanguage { get => _targetLanguage; set => Set(ref _targetLanguage, value); }
+
+    /// <summary>双语字幕：同时输出目标语言与原文（或第二语言），上下顺序由 BilingualTop 决定。</summary>
+    private bool _bilingual;
+    public bool Bilingual { get => _bilingual; set => Set(ref _bilingual, value); }
+
+    /// <summary>primary = 目标语言在上；secondary = 原文在上。</summary>
+    private string _bilingualTop = "primary";
+    public string BilingualTop { get => _bilingualTop; set => Set(ref _bilingualTop, value); }
+
+    /// <summary>可选：手动指定本地字幕文件（srt / ass / ssa / vtt）。留空则用视频内封字幕。</summary>
+    private string _externalSubtitlePath = "";
+    public string ExternalSubtitlePath { get => _externalSubtitlePath; set => Set(ref _externalSubtitlePath, value); }
+
     private string _subFont = "KaiTi";
     public string SubFont { get => _subFont; set => Set(ref _subFont, value); }
 
     private int _subFontSize = 20;
     public int SubFontSize { get => _subFontSize; set => Set(ref _subFontSize, value); }
+
+    /// <summary>译文/主字幕颜色（#RRGGBB）。</summary>
+    private string _subPrimaryColor = "#FFFFFF";
+    public string SubPrimaryColor { get => _subPrimaryColor; set => Set(ref _subPrimaryColor, value); }
+
+    /// <summary>双语字幕里原文那一行的颜色。</summary>
+    private string _subSecondaryColor = "#FFE066";
+    public string SubSecondaryColor { get => _subSecondaryColor; set => Set(ref _subSecondaryColor, value); }
+
+    private string _subOutlineColor = "#000000";
+    public string SubOutlineColor { get => _subOutlineColor; set => Set(ref _subOutlineColor, value); }
+
+    private int _subOutlineWidth = 2;
+    public int SubOutlineWidth { get => _subOutlineWidth; set => Set(ref _subOutlineWidth, value); }
+
+    private int _subMarginV = 28;
+    public int SubMarginV { get => _subMarginV; set => Set(ref _subMarginV, value); }
 
     private int _wrapWidth = 50;
     public int WrapWidth { get => _wrapWidth; set => Set(ref _wrapWidth, value); }
@@ -115,7 +152,7 @@ public sealed class AppSettings : ObservableObject
     private string _aiEndpoint = "http://localhost:11434/api/generate";
     public string AiEndpoint { get => _aiEndpoint; set => Set(ref _aiEndpoint, value); }
 
-    private string _aiModel = "kaelri/hy-mt2:1.8b-q4_K_M";
+    private string _aiModel = "hy-mt3:7b-q4_K_M";
     public string AiModel { get => _aiModel; set => Set(ref _aiModel, value); }
 
     private string _aiApiKey = "";
@@ -124,8 +161,12 @@ public sealed class AppSettings : ObservableObject
     private int _contextLines = 3;
     public int ContextLines { get => _contextLines; set => Set(ref _contextLines, value); }
 
-    private int _batchSize = 8;
+    private int _batchSize = 2000;
     public int BatchSize { get => _batchSize; set => Set(ref _batchSize, value); }
+
+    /// <summary>在线 API 单次请求的原文 + 编号字符预算；Ollama 始终逐行，不使用此值。</summary>
+    private int _maxBatchChars = 60000;
+    public int MaxBatchChars { get => _maxBatchChars; set => Set(ref _maxBatchChars, value); }
 
     private double _temperature = 0.7;
     public double Temperature { get => _temperature; set => Set(ref _temperature, value); }
@@ -146,7 +187,7 @@ public sealed class AppSettings : ObservableObject
     private int _maxParallel = 1;
     public int MaxParallel { get => _maxParallel; set => Set(ref _maxParallel, value); }
 
-    /// <summary>none / toast / openFolder / sleep / exit</summary>
+    /// <summary>none / toast / openFolder / exit / shutdown</summary>
     private string _afterDone = "toast";
     public string AfterDone { get => _afterDone; set => Set(ref _afterDone, value); }
 

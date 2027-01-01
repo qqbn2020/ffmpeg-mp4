@@ -1,9 +1,10 @@
-<Window x:Class="SubtitleStudio.SettingsWindow"
+﻿<Window x:Class="SubtitleStudio.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="全局设置" Height="720" Width="760" MinHeight="520" MinWidth="620"
+        Title="全局设置" Height="640" Width="760" MinHeight="420" MinWidth="560"
+        ResizeMode="CanResize"
         WindowStartupLocation="CenterOwner" Background="Transparent"
-        FontFamily="{StaticResource UiFont}" UseLayoutRounding="True">
+        FontFamily="{StaticResource UiFont}" Foreground="{DynamicResource Text1Brush}" UseLayoutRounding="True">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="44" ResizeBorderThickness="6" CornerRadius="0"
@@ -185,6 +186,33 @@
                                     <TextBlock Grid.Column="2" Text="{Binding CrfText}" VerticalAlignment="Center" FontWeight="SemiBold"/>
                                 </Grid>
 
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="输出分辨率（默认 1080p）" Style="{StaticResource FieldLabel}"/>
+                                        <ComboBox x:Name="ResBox" Style="{StaticResource RoundComboBox}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="最大宽" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding MaxWidth, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="最大高" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding MaxHeight, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,-4,0,11"
+                                           Text="分辨率预设优先：1080p / 720p 等按目标高度等比缩放，原片更小则不放大；选「原视频分辨率（不缩放）」保持原始尺寸。最大宽/高仅在自定义时生效。"/>
+
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -194,16 +222,6 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="最大宽" Style="{StaticResource FieldLabel}"/>
-                                        <TextBox Style="{StaticResource RoundTextBox}"
-                                                 Text="{Binding MaxWidth, UpdateSourceTrigger=PropertyChanged}"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="最大高" Style="{StaticResource FieldLabel}"/>
-                                        <TextBox Style="{StaticResource RoundTextBox}"
-                                                 Text="{Binding MaxHeight, UpdateSourceTrigger=PropertyChanged}"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="4">
                                         <TextBlock Text="目标体积 MB" Style="{StaticResource FieldLabel}"/>
                                         <TextBox Style="{StaticResource RoundTextBox}"
                                                  Text="{Binding TargetSizeMB, UpdateSourceTrigger=PropertyChanged}"/>
@@ -230,9 +248,29 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
                                     <CheckBox Style="{StaticResource SwitchToggle}" Content="烧录字幕"
                                               IsChecked="{Binding BurnSubtitle}"/>
-                                    <CheckBox Style="{StaticResource SwitchToggle}" Content="翻译成中文" Margin="16,0,0,0"
+                                    <CheckBox Style="{StaticResource SwitchToggle}" Content="翻译字幕" Margin="16,0,0,0"
                                               IsChecked="{Binding TranslateSubtitle}"/>
+                                    <CheckBox Style="{StaticResource SwitchToggle}" Content="双语字幕" Margin="16,0,0,0"
+                                              IsChecked="{Binding Bilingual}"/>
                                 </StackPanel>
+
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="目标语言（字幕最终语言）" Style="{StaticResource FieldLabel}"/>
+                                        <ComboBox x:Name="TargetLangBox" Style="{StaticResource RoundComboBox}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="双语字幕上下顺序" Style="{StaticResource FieldLabel}"/>
+                                        <ComboBox x:Name="BiTopBox" Style="{StaticResource RoundComboBox}"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,-4,0,11"
+                                           Text="字幕语言已等于目标语言时自动跳过翻译；双语时译文与原文各占一行。"/>
 
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -264,6 +302,63 @@
                                         <TextBox Style="{StaticResource RoundTextBox}"
                                                  Text="{Binding SubOffsetSec, UpdateSourceTrigger=PropertyChanged}"/>
                                     </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="主字幕颜色 #RRGGBB" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding SubPrimaryColor, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="副字幕颜色" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding SubSecondaryColor, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="描边颜色" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding SubOutlineColor, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="描边粗细" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding SubOutlineWidth, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="字幕距底部边距" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}"
+                                                 Text="{Binding SubMarginV, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="默认本地字幕文件（留空=用视频内封字幕）" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Style="{StaticResource RoundTextBox}" Tag="subfile"
+                                                 Text="{Binding ExternalSubtitlePath, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Style="{StaticResource ToolButton}" Content="浏览"
+                                            VerticalAlignment="Bottom" Margin="9,18,0,0" Click="OnBrowseSub"/>
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -307,6 +402,9 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,-2,0,12"
+                                           Text="翻译推荐：ModelScope 用 Qwen/Qwen3.8-Flash-Next（请求已硬关闭思考）；本地用 hy-mt3:7b-q4_K_M（腾讯混元 Hy-MT3-7B 翻译专用，think=false，强制逐行）。"/>
+
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -330,6 +428,22 @@
                                         <TextBox Style="{StaticResource RoundTextBox}"
                                                  Text="{Binding TimeoutSec, UpdateSourceTrigger=PropertyChanged}"/>
                                     </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,13,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="110"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="在线 API 单批字符上限" Style="{StaticResource FieldLabel}"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource RoundTextBox}"
+                                             ToolTip="一次请求尽量装到这个字符数，减少调用次数；仅在线 OpenAI 兼容接口使用，Ollama 始终逐行"
+                                             Text="{Binding MaxBatchChars, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Grid.Column="2" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Margin="12,0,0,0"
+                                               Text="默认 60000（魔塔等在线接口一次可吃上万字符）；同时受“每次翻译行数”限制。Ollama 为低配机器强制逐行。"/>
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Margin="0,13,0,0">

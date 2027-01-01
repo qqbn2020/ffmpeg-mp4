@@ -3,33 +3,33 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
-    <!-- ============ 深色：石墨底 + 亮靛蓝主色 ============ -->
-    <Color x:Key="AccentColor">#5B8CFF</Color>
+    <!-- 深色：石墨底，主色与危险色分离，辅助文字保持可读对比度。 -->
+    <Color x:Key="AccentColor">#4C8DFF</Color>
 
     <SolidColorBrush x:Key="WindowBrush" Color="#101318"/>
     <SolidColorBrush x:Key="ScrimBrush" Color="#12151B"/>
     <SolidColorBrush x:Key="LayerBrush" Color="#181C23"/>
     <SolidColorBrush x:Key="LayerAltBrush" Color="#1E232B"/>
     <SolidColorBrush x:Key="InsetBrush" Color="#14181E"/>
-    <SolidColorBrush x:Key="HoverBrush" Color="#222831"/>
-    <SolidColorBrush x:Key="PressedBrush" Color="#2A313C"/>
+    <SolidColorBrush x:Key="HoverBrush" Color="#222B36"/>
+    <SolidColorBrush x:Key="PressedBrush" Color="#2B3542"/>
     <SolidColorBrush x:Key="SelectedBrush" Color="#1C2A45"/>
 
-    <SolidColorBrush x:Key="StrokeBrush" Color="#2A313C"/>
-    <SolidColorBrush x:Key="StrokeSoftBrush" Color="#222831"/>
-    <SolidColorBrush x:Key="StrokeStrongBrush" Color="#3A4452"/>
+    <SolidColorBrush x:Key="StrokeBrush" Color="#303946"/>
+    <SolidColorBrush x:Key="StrokeSoftBrush" Color="#252D38"/>
+    <SolidColorBrush x:Key="StrokeStrongBrush" Color="#465364"/>
 
     <SolidColorBrush x:Key="Text1Brush" Color="#EDF1F7"/>
-    <SolidColorBrush x:Key="Text2Brush" Color="#A9B4C4"/>
-    <SolidColorBrush x:Key="Text3Brush" Color="#6D7887"/>
+    <SolidColorBrush x:Key="Text2Brush" Color="#B0BAC8"/>
+    <SolidColorBrush x:Key="Text3Brush" Color="#8B96A8"/>
 
-    <SolidColorBrush x:Key="AccentBrush" Color="#5B8CFF"/>
-    <SolidColorBrush x:Key="AccentHoverBrush" Color="#78A1FF"/>
-    <SolidColorBrush x:Key="AccentSoftBrush" Color="#22304E"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#4C8DFF"/>
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#6BA3FF"/>
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#17263C"/>
     <SolidColorBrush x:Key="AccentTextBrush" Color="#0B1220"/>
     <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#3D6BFF" Offset="0"/>
-        <GradientStop Color="#6E9BFF" Offset="1"/>
+        <GradientStop Color="#4C8DFF" Offset="0"/>
+        <GradientStop Color="#4C8DFF" Offset="1"/>
     </LinearGradientBrush>
 
     <SolidColorBrush x:Key="OkBrush" Color="#34D399"/>
@@ -37,7 +37,8 @@
     <SolidColorBrush x:Key="WarnBrush" Color="#FBBF24"/>
     <SolidColorBrush x:Key="WarnSoftBrush" Color="#37290F"/>
     <SolidColorBrush x:Key="ErrBrush" Color="#F87171"/>
-    <SolidColorBrush x:Key="ErrSoftBrush" Color="#3A1A1C"/>
+    <SolidColorBrush x:Key="ErrSoftBrush" Color="#3A1E24"/>
+    <SolidColorBrush x:Key="ErrStrokeBrush" Color="#6A2F38"/>
     <SolidColorBrush x:Key="PurpleBrush" Color="#A78BFA"/>
 
     <SolidColorBrush x:Key="ShadowBrush" Color="#66000000"/>

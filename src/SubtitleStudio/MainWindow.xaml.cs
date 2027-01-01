@@ -19,7 +19,6 @@ public partial class MainWindow : Window
     /// <summary>日志行由定时器从 Logger 队列里取，避免后台线程直接改集合。</summary>
     private readonly ObservableCollection<LogLine> _logLines = new();
     private readonly DispatcherTimer _logTimer;
-    private bool _mica;
 
     public MainWindow(MainViewModel vm)
     {
@@ -38,8 +37,28 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainViewModel.SelectedJob)) UpdateEmptyState();
         };
+        SourceInitialized += (_, _) => FitToWorkArea();
         Loaded += (_, _) => { UpdateEmptyState(); TryEnableMica(); _ = Vm.EnsureEngineAsync(); };
         StateChanged += (_, _) => RefreshMaxGlyph();
+    }
+
+    /// <summary>
+    /// 按当前屏幕可用工作区收窄默认窗口，避免小屏笔记本一打开就超出屏幕高度。
+    /// 只走尺寸上限，不改变 ResizeMode（窗口始终可自由拉伸）。
+    /// </summary>
+    private void FitToWorkArea()
+    {
+        try
+        {
+            var wa = SystemParameters.WorkArea;
+            double maxW = Math.Max(MinWidth, wa.Width * 0.94);
+            double maxH = Math.Max(MinHeight, wa.Height * 0.90);
+            if (double.IsNaN(Width) || Width > maxW) Width = maxW;
+            if (double.IsNaN(Height) || Height > maxH) Height = maxH;
+            Left = wa.Left + Math.Max(0, (wa.Width - Width) / 2);
+            Top = wa.Top + Math.Max(0, (wa.Height - Height) / 2);
+        }
+        catch { }
     }
 
     // ---------------- 外观：Win11 Mica / 圆角 / 深色标题栏 ----------------
@@ -62,15 +81,9 @@ public partial class MainWindow : Window
             // Mica 背景（Win11 22H2+ 才有；失败就退回纯色）
             int backdrop = 3;
             if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0)
-            {
-                _mica = true;
                 Root.Background = Brushes.Transparent;
-            }
         }
-        catch
-        {
-            _mica = false;
-        }
+        catch { }
     }
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]

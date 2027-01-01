@@ -60,8 +60,8 @@ public partial class App : Application
 
         win.Show();
         win.ApplyTheme(dark);
-        win.Width = 1340;
-        win.Height = 880;
+        win.Width = 1280;
+        win.Height = 800;
 
         if (demo != null && Directory.Exists(demo)) vm.AddPaths(new[] { demo });
 
@@ -98,6 +98,12 @@ public partial class App : Application
         vm.DrawerTab = 2;
         await System.Threading.Tasks.Task.Delay(300);
         Shot.Save(win, Path.Combine(outDir, "ui-output-tab.png"));
+
+        var settingsWin = new SettingsWindow(vm.Settings) { Owner = win };
+        settingsWin.Show();
+        await System.Threading.Tasks.Task.Delay(400);
+        Shot.Save(settingsWin, Path.Combine(outDir, "ui-settings.png"));
+        settingsWin.Close();
 
         System.Environment.Exit(0);
     }

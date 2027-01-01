@@ -25,13 +25,27 @@ public sealed class SubtitleTrack
 
     public static string Detect(string lang, string title)
     {
-        var s = (lang + " " + title).ToLowerInvariant();
-        bool trad = s.Contains("traditional") || s.Contains("cht") || s.Contains("hong")
-                    || s.Contains("繁") || s.Contains("粤");
-        bool zh = s.Contains("chi") || s.Contains("zho") || s.Contains("zh") || s.Contains("中") || s.Contains("国");
+        var l = (lang ?? "").Trim().ToLowerInvariant();
+        var t = (title ?? "").Trim().ToLowerInvariant();
+        bool trad = l.Contains("cht") || l.Contains("hant") || t.Contains("traditional")
+                    || t.Contains("cht") || t.Contains("hant") || t.Contains("hong")
+                    || t.Contains("繁") || t.Contains("粤");
+
+        // 语言代码按完整代码匹配，不能用 Contains("zh"/"en") 扫标题：
+        // 否则 French 会命中 en，machine 会命中 zh，造成选错翻译链路。
+        bool zh = l is "zh" or "zho" or "chi" or "chs" or "cht"
+                  || l.StartsWith("zh-", StringComparison.Ordinal)
+                  || l.StartsWith("zh_", StringComparison.Ordinal)
+                  || l.Contains("中文") || l.Contains("中文字幕")
+                  || ((l.Length == 0 || l is "und" or "unknown") &&
+                      (t.Contains("chinese") || t.Contains("中文")));
         if (zh) return trad ? "zh-t" : "zh-s";
-        if (s.Contains("eng") || s.Contains("en")) return "en";
-        return "other";
+
+        bool en = l is "en" or "eng" or "english"
+                  || l.StartsWith("en-", StringComparison.Ordinal)
+                  || l.StartsWith("en_", StringComparison.Ordinal)
+                  || ((l.Length == 0 || l is "und" or "unknown") && t.Contains("english"));
+        return en ? "en" : "other";
     }
 
     public static string LanguageName(string code) => code.ToLowerInvariant() switch

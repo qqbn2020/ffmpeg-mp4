@@ -21,3 +21,14 @@ samples/*.srt
 
 # 日志与临时
 *.log
+
+# 测试工具与结果（只提交工具源码与关键截图/原始 SRT，构建产物与大素材不入库）
+tests/**/bin/
+tests/**/obj/
+tests/.runtime/
+tests/results/e2e/
+tests/results/*.json
+tests/results/h-probe/
+tests/results/copy-fixed/
+tests/results/audio-fixed/
+tests/results/ui-*/

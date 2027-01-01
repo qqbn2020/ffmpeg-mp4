@@ -114,6 +114,36 @@ public sealed class PathToImageConverter : IValueConverter
         => Binding.DoNothing;
 }
 
+/// <summary>#RRGGBB 字符串 → 实心画刷，给颜色预览方块用。</summary>
+[ValueConversion(typeof(string), typeof(System.Windows.Media.Brush))]
+public sealed class HexToBrushConverter : IValueConverter
+{
+    private static readonly Dictionary<string, System.Windows.Media.Brush> Cache = new(StringComparer.OrdinalIgnoreCase);
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var hex = (value as string ?? "").Trim().TrimStart('#');
+        if (hex.Length == 3) hex = string.Concat(hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]);
+        if (hex.Length != 6) hex = "FFFFFF";
+        if (Cache.TryGetValue(hex, out var b)) return b;
+        try
+        {
+            var brush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(
+                    System.Convert.ToByte(hex[..2], 16),
+                    System.Convert.ToByte(hex.Substring(2, 2), 16),
+                    System.Convert.ToByte(hex.Substring(4, 2), 16)));
+            brush.Freeze();
+            Cache[hex] = brush;
+            return brush;
+        }
+        catch { return System.Windows.Media.Brushes.White; }
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => Binding.DoNothing;
+}
+
 /// <summary>bool → Visibility（true 可见）。</summary>
 [ValueConversion(typeof(bool), typeof(Visibility))]
 public sealed class BoolToVisibilityConverter : IValueConverter

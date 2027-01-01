@@ -45,16 +45,33 @@ public static class Cli
         if (opt.TryGetValue("engine", out var eng)) settings.TranslateEngine = eng;
         if (opt.TryGetValue("model", out var model)) settings.AiModel = model;
         if (opt.TryGetValue("endpoint", out var ep)) settings.AiEndpoint = ep;
-        if (opt.TryGetValue("batch", out var bat) && int.TryParse(bat, out var b) && b > 0) settings.BatchSize = Math.Min(50, b);
+        // 密钥从环境变量读，避免把 Key 写进 settings.json 或命令行历史
+        if (opt.TryGetValue("api-key-env", out var keyEnv)
+            && Environment.GetEnvironmentVariable(keyEnv) is { Length: > 0 } keyVal)
+            settings.AiApiKey = keyVal;
+        if (opt.TryGetValue("batch", out var bat) && int.TryParse(bat, out var b) && b > 0) settings.BatchSize = Math.Min(2000, b);
+        if (opt.TryGetValue("batch-chars", out var bc) && int.TryParse(bc, out var bch) && bch > 0)
+            settings.MaxBatchChars = Math.Clamp(bch, 1000, 100000);
         if (opt.TryGetValue("context", out var ctxs) && int.TryParse(ctxs, out var cx) && cx >= 0) settings.ContextLines = Math.Min(20, cx);
         // 繁→简方式：builtin 内置词典（默认）/ opencc / ai
         foreach (var key in new[] { "zh-mode", "zhmode" })
             if (opt.TryGetValue(key, out var zm) && (zm == "builtin" || zm == "opencc" || zm == "ai")) settings.ZhMode = zm;
+        // 目标语言 / 双语 / 分辨率 / 本地字幕
+        if (opt.TryGetValue("target-lang", out var tl) && LanguageCatalog.Normalize(tl) is { Length: > 0 } tlNorm)
+            settings.TargetLanguage = tlNorm;
+        if (opt.ContainsKey("bilingual")) settings.Bilingual = true;
+        if (opt.TryGetValue("bilingual-top", out var bt) && (bt is "primary" or "secondary"))
+            settings.BilingualTop = bt;
+        if (opt.TryGetValue("resolution", out var res) && ResolutionPresets.Normalize(res) is { Length: > 0 } resNorm)
+            settings.ResolutionPreset = resNorm;
+        if (opt.TryGetValue("sub-file", out var subf)) settings.ExternalSubtitlePath = subf;
 
         if (!opt.TryGetValue("input", out var input) || input.Length == 0)
         {
             Console.Error.WriteLine("用法: SubtitleStudio --cli --input <文件或目录> [--out 目录] [--format mp4] [--crf 20] [--preset medium] [--parallel 1]");
-            Console.Error.WriteLine("      翻译: [--engine ollama|openai|off] [--model 名称] [--endpoint url] [--batch 每次行数] [--context 前后各N行] [--zh-mode builtin|opencc|ai] [--no-translate]");
+            Console.Error.WriteLine("      翻译: [--engine ollama|openai|off] [--model 名称] [--endpoint url] [--batch 在线API最多行数] [--batch-chars 在线API单批字符] [--context 前后各N行] [--zh-mode builtin|opencc|ai] [--no-translate] [--api-key-env 变量名]");
+            Console.Error.WriteLine("            Ollama 低配模式始终逐行；ModelScope/Qwen 自动发送 enable_thinking=false");
+            Console.Error.WriteLine("      字幕: [--target-lang zh-Hans|en|ja…] [--bilingual] [--bilingual-top primary|secondary] [--sub-file 本地字幕] [--resolution 1080|720|480|2160|1440|source]");
             Console.Error.WriteLine("      其他: [--no-burn] [--overwrite] [--no-recursive] [--ffmpeg 路径] [--ffprobe 路径]（找不到时自动释放内置 FFmpeg）");
             return 2;
         }

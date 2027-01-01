@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +13,7 @@ namespace SubtitleStudio.Services;
 /// 批量与上下文（每条任务可单独覆盖全局默认）：
 /// - BatchSize：一次请求提交多少行字幕。1 = 逐行翻译。
 /// - ContextLines：给模型带上目标行「前面 N 行 + 后面 N 行」原文作语境，解决代词、称谓、时态断层。
-/// - 批量请求要求模型按「1. 2. 3.」编号回写，解析时按编号回填；某行缺失只单独重试那一行，
+/// - 批量请求要求模型按「1. 2. 3.」编号回写，解析时按编号回填；在线缺行合并补漏，
 ///   不会因为模型吞行/串行导致整批字幕错位。
 /// - 缓存键包含模型、原文、批量与上下文指纹，改了这些参数不会命中旧结果。
 /// </summary>
@@ -23,6 +23,10 @@ public sealed class TranslationService
     private readonly TranslationCache _cache = new();
 
     public int CacheHits => _cache.Hits;
+    public int HttpRequestCount { get; private set; }
+    public int PlannedBatchCount { get; private set; }
+    public int LargestPlannedBatchLines { get; private set; }
+    public int LargestPlannedBatchCharacters { get; private set; }
 
     public void SaveCache() => _cache.Flush(force: 1);
 
@@ -31,10 +35,22 @@ public sealed class TranslationService
     /// <summary>翻译一整批字幕，返回与入参等长的译文数组。</summary>
     public async Task<List<string>> TranslateLinesAsync(
         IReadOnlyList<string> lines, AppSettings cfg, JobItem? job,
-        IProgress<(int done, int total)>? progress, CancellationToken ct)
+        IProgress<(int done, int total)>? progress, CancellationToken ct, string targetLanguage = "zh-Hans")
     {
-        int batch = job != null ? job.EffBatch(cfg) : Math.Max(1, cfg.BatchSize);
+        HttpRequestCount = 0;
+        PlannedBatchCount = 0;
+        LargestPlannedBatchLines = 0;
+        LargestPlannedBatchCharacters = 0;
+        var target = LanguageCatalog.Normalize(targetLanguage) is { Length: > 0 } tc ? tc : LanguageCatalog.Default;
+        bool singleLine = cfg.TranslateEngine == "ollama";
+        // 在线端点按字符预算切批即可，行数只做上限保护；否则 888 行 SDH 字幕会被硬拆成两次请求。
+        int batch = singleLine ? 1
+            : Math.Clamp(job != null ? job.EffBatch(cfg) : (cfg.BatchSize > 0 ? cfg.BatchSize : 2000), 1, 2000);
+        int maxChars = singleLine ? int.MaxValue
+            : cfg.MaxBatchChars > 0 ? Math.Clamp(cfg.MaxBatchChars, 1000, 100000) : 60000;
         int ctxN = job != null ? job.EffContext(cfg) : Math.Max(0, cfg.ContextLines);
+        // v3：提示词模板升级（混元官方模板 + 带语境背景信息），旧缓存不再复用
+        string cacheScope = $"{cfg.TranslateEngine}|{cfg.AiEndpoint}|{cfg.AiModel}|chars={maxChars}|to={target}|p3";
 
         var result = new string[lines.Count];
         var todo = new List<int>();
@@ -44,13 +60,17 @@ public sealed class TranslationService
             var src = SrtService.Clean(lines[i]);
             if (src.Length == 0) { result[i] = ""; continue; }
 
-            var hit = _cache.Get(TranslationCache.Key(cfg.AiModel, "zh", src, Fp(lines, i, ctxN, batch)), 90);
-            if (hit != null) result[i] = hit;
+            var key = TranslationCache.Key(cacheScope, target, src, Fp(lines, i, ctxN, batch));
+            var hit = _cache.Get(key, 90);
+            // 旧版本会把失败后的英文原文写进缓存；命中这种脏数据必须丢弃并重翻。
+            if (hit != null && !string.Equals(hit.Trim(), src, StringComparison.Ordinal)) result[i] = hit;
             else { result[i] = src; todo.Add(i); }
         }
 
-        Logger.Info($"字幕 {lines.Count} 行，缓存命中 {lines.Count - todo.Count} 行，需请求 {todo.Count} 行" +
-                    $"（每次 {batch} 行，上下文前后各 {ctxN} 行）");
+        Logger.Info($"字幕 {lines.Count} 行，目标语言 {LanguageCatalog.Display(target)}，缓存命中 {lines.Count - todo.Count} 行，需请求 {todo.Count} 行" +
+                    (singleLine
+                        ? $"（Ollama 低负载模式：强制每次 1 行，上下文前后各 {ctxN} 行）"
+                        : $"（在线大批量：每次最多 {batch} 行 / {maxChars} 字符，上下文前后各 {ctxN} 行）"));
 
         if (cfg.TranslateEngine == "off" || string.IsNullOrWhiteSpace(cfg.AiEndpoint))
         {
@@ -59,41 +79,92 @@ public sealed class TranslationService
         }
 
         int done = lines.Count - todo.Count;
+        var pending = new Queue<List<int>>();
+        var current = new List<int>(Math.Min(batch, 2000));
+        int currentChars = 0;
+        foreach (var lineIndex in todo)
+        {
+            // 编号、换行和提示余量也计入，避免 6 万原文之外再膨胀一大截。
+            int chars = SrtService.Clean(lines[lineIndex]).Length + 8;
+            if (current.Count > 0 && (current.Count >= batch || currentChars + chars > maxChars))
+            {
+                pending.Enqueue(current);
+                current = new List<int>(Math.Min(batch, 2000));
+                currentChars = 0;
+            }
+            current.Add(lineIndex);
+            currentChars += chars;
+        }
+        if (current.Count > 0) pending.Enqueue(current);
+        PlannedBatchCount = pending.Count;
+        if (pending.Count > 0)
+        {
+            LargestPlannedBatchLines = pending.Max(x => x.Count);
+            LargestPlannedBatchCharacters = pending.Max(x => x.Sum(i => SrtService.Clean(lines[i]).Length + 8));
+        }
+        if (!singleLine && pending.Count > 0)
+            Logger.Info($"已按行数与字符双上限组成 {pending.Count} 个请求" +
+                        $"（最大单批 {pending.Max(x => x.Count)} 行 / {pending.Max(x => x.Sum(i => SrtService.Clean(lines[i]).Length + 8))} 字符）");
 
-        for (int s = 0; s < todo.Count; s += batch)
+        while (pending.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            var take = Math.Min(batch, todo.Count - s);
-            var idx = todo.GetRange(s, take);
-
+            var idx = pending.Dequeue();
             var asks = idx.Select(i => SrtService.Clean(lines[i])).ToList();
             var before = Ctx(lines, idx[0] - ctxN, idx[0]);
             var after = Ctx(lines, idx[^1] + 1, Math.Min(lines.Count, idx[^1] + 1 + ctxN));
 
-            var got = await RequestWithFallback(asks, before, after, cfg, ct).ConfigureAwait(false);
+            var got = await RequestWithFallback(asks, before, after, cfg, target, ct).ConfigureAwait(false);
+
+            // 整批失败常见于超长、限流或输出截断。先自动二分，避免 400 行失败后
+            // 退化成 400 次单行请求，也避免把整批原文误当译文。
+            if (idx.Count > 1 && got.All(x => string.IsNullOrWhiteSpace(x)))
+            {
+                int half = idx.Count / 2;
+                pending.Enqueue(idx.GetRange(0, half));
+                pending.Enqueue(idx.GetRange(half, idx.Count - half));
+                Logger.Warn($"本批 {idx.Count} 行未取回译文，自动拆成 {half} + {idx.Count - half} 行重试");
+                continue;
+            }
+
+            var answers = got.Select(x => x?.Trim() ?? "").ToArray();
+
+            // 在线模型吞行时，把所有缺行集中成一个补漏请求；不要 10 行缺失就再调用 10 次。
+            // Ollama 本来就是单行模式，且这里不重复发送刚刚失败的同一行。
+            if (!singleLine)
+            {
+                var missing = Enumerable.Range(0, idx.Count).Where(k => answers[k].Length == 0).ToList();
+                if (missing.Count > 0)
+                {
+                    Logger.Info($"本批缺 {missing.Count} 行，合并为一次补漏请求");
+                    var retry = await RequestWithFallback(
+                        missing.Select(k => asks[k]).ToList(), new List<string>(), new List<string>(), cfg, target, ct).ConfigureAwait(false);
+                    for (int r = 0; r < missing.Count; r++)
+                        if (!string.IsNullOrWhiteSpace(retry[r])) answers[missing[r]] = retry[r]!.Trim();
+                }
+            }
 
             for (int k = 0; k < idx.Count; k++)
             {
-                var a = got[k]?.Trim() ?? "";
-
-                // 批量里缺的行：单独带该行前后文再试一次，仍失败才回退原文
+                var a = ScrubAnswer(answers[k], asks[k], target);
                 if (a.Length == 0)
                 {
-                    var solo = await RequestWithFallback(
-                        new List<string> { asks[k] },
-                        Ctx(lines, idx[k] - ctxN, idx[k]),
-                        Ctx(lines, idx[k] + 1, Math.Min(lines.Count, idx[k] + 1 + ctxN)),
-                        cfg, ct).ConfigureAwait(false);
-                    a = solo[0]?.Trim() ?? "";
+                    if (!cfg.FallbackOriginal)
+                        throw new InvalidOperationException($"第 {idx[k] + 1} 行字幕翻译失败，且未开启“失败时回退原文”");
+                    result[idx[k]] = asks[k];
+                    Logger.Warn($"第 {idx[k] + 1} 行翻译失败，本次回退原文（不写入翻译缓存）");
                 }
-
-                result[idx[k]] = string.IsNullOrWhiteSpace(a) ? asks[k] : a;
-                _cache.Put(TranslationCache.Key(cfg.AiModel, "zh", asks[k], Fp(lines, idx[k], ctxN, batch)), result[idx[k]]);
+                else
+                {
+                    result[idx[k]] = a;
+                    _cache.Put(TranslationCache.Key(cacheScope, target, asks[k], Fp(lines, idx[k], ctxN, batch)), a);
+                }
             }
 
             done += idx.Count;
             progress?.Report((done, lines.Count));
-            if (s == 0 || s / batch % 10 == 0) Logger.Info($"翻译进度 {done}/{lines.Count}");
+            if (done == lines.Count || done % Math.Max(1, batch * 10) < idx.Count)
+                Logger.Info($"翻译进度 {done}/{lines.Count}");
         }
 
         return result.ToList();
@@ -120,10 +191,32 @@ public sealed class TranslationService
         return list;
     }
 
-    private static string BuildPrompt(IReadOnlyList<string> lines, List<string> before, List<string> after)
+    /// <summary>混元 hy-mt 系列是翻译专用模型，只认官方模板，多余的中文说明会让它直接输出空串。</summary>
+    private static bool IsHunyuan(AppSettings cfg) =>
+        cfg.AiModel.Contains("hy-mt", StringComparison.OrdinalIgnoreCase) ||
+        cfg.AiModel.Contains("hunyuan", StringComparison.OrdinalIgnoreCase);
+
+    private static string BuildPrompt(IReadOnlyList<string> lines, List<string> before, List<string> after, string target, bool hunyuan = false)
     {
+        if (hunyuan)
+        {
+            // 混元官方模板（英文）：原文放在指令之后；有前后语境时用官方的「背景信息」模板。
+            // 中文指令会触发中文输出但仍建议英文指令以稳定复现，语境只作为参考不影响单行对应。
+            var langEn = LanguageCatalog.EnglishName(target);
+            var body = string.Join('\n', lines.Select(l => SrtService.Clean(l)).Where(l => l.Length > 0));
+            if (before.Count > 0 || after.Count > 0)
+            {
+                var bg = new StringBuilder();
+                if (before.Count > 0) bg.Append("Previous subtitle: ").AppendJoin(" / ", before).Append('\n');
+                if (after.Count > 0) bg.Append("Next subtitle: ").AppendJoin(" / ", after).Append('\n');
+                return $"[Background Information]\n{bg}Please translate the following text into {langEn}, taking the provided background information into consideration.\n\n[Source Text]\n{body}";
+            }
+            return $"Translate the following text into {langEn}. Note that you should only output the translated result without any additional explanation:\n\n{body}";
+        }
+
         var sb = new StringBuilder();
         bool numbered = lines.Count > 1;
+        var lang = LanguageCatalog.PromptName(target);
 
         if (before.Count > 0 || after.Count > 0)
         {
@@ -133,7 +226,7 @@ public sealed class TranslationService
             sb.Append('\n');
         }
 
-        sb.Append("把下面").Append(numbered ? $" {lines.Count} 行" : "这段").Append("文本翻译成简体中文，只输出译文，不要解释、不要加引号。\n");
+        sb.Append("把下面").Append(numbered ? $" {lines.Count} 行" : "这段").Append($"文本翻译成{lang}，只输出译文，不要解释、不要加引号。\n");
         sb.Append("要求：保持口语与剧情语境，人名地名前后一致；不合并、不拆分、不遗漏任何一行。\n");
         if (numbered) sb.Append("每行按原编号输出，格式为「编号. 译文」，行数必须与输入一致。\n");
         else sb.Append("直接输出译文本身，独占一行。\n");
@@ -152,9 +245,9 @@ public sealed class TranslationService
 
     /// <summary>返回与 asks 等长的数组，元素为 null 表示该行没拿到译文（由调用方降级处理）。</summary>
     private async Task<string?[]> RequestWithFallback(
-        List<string> asks, List<string> before, List<string> after, AppSettings cfg, CancellationToken ct)
+        List<string> asks, List<string> before, List<string> after, AppSettings cfg, string target, CancellationToken ct)
     {
-        var prompt = BuildPrompt(asks, before, after);
+        var prompt = BuildPrompt(asks, before, after, target, IsHunyuan(cfg));
 
         var got = await Once(cfg.AiEndpoint, cfg.AiModel, cfg.AiApiKey, cfg.TranslateEngine, prompt, asks.Count, cfg, ct).ConfigureAwait(false);
         if (got != null) return Fill(got, asks.Count);
@@ -166,7 +259,7 @@ public sealed class TranslationService
             if (got != null) return Fill(got, asks.Count);
         }
 
-        Logger.Warn(asks.Count == 1 ? "该行翻译失败，回退原文" : $"本批 {asks.Count} 行翻译失败，逐行重试或回退原文");
+        Logger.Warn(asks.Count == 1 ? "该行翻译失败，回退原文" : $"本批 {asks.Count} 行翻译失败，自动拆批或回退原文");
         return new string?[asks.Count];
     }
 
@@ -180,10 +273,14 @@ public sealed class TranslationService
     private async Task<List<string>?> Once(string endpoint, string model, string apiKey, string style,
         string prompt, int expectLines, AppSettings cfg, CancellationToken ct)
     {
-        // 输出预算按行数给，避免批量时模型被截断
-        int predict = Math.Min(3072, Math.Max(192, expectLines * 96 + 64));
-        int numCtx = Math.Min(8192, Math.Max(2048, 900 + expectLines * 160));
-        int timeout = Math.Min(900, Math.Max(cfg.TimeoutSec, expectLines * Math.Max(10, cfg.TimeoutSec / 2)));
+        // 输出预算按行数放大：旧版固定封顶 3072 tokens，100 行以上必然容易截断。
+        // OpenAI 兼容端点通常支持 16K~32K 输出；Ollama 的上下文也同步扩到 32K。
+        int predict = Math.Min(32768, Math.Max(style == "openai" ? 4096 : 512, expectLines * 112 + 256));
+        int numCtx = Math.Min(32768, Math.Max(4096, 1600 + expectLines * 240));
+        // 本地 Ollama 首次请求要把模型读进内存，20 秒默认值在 7B/5GB 上会直接超时，故单独给足时间
+        int timeout = style == "ollama"
+            ? Math.Min(900, Math.Max(cfg.TimeoutSec, 180))
+            : Math.Min(900, Math.Max(cfg.TimeoutSec, expectLines * Math.Max(10, cfg.TimeoutSec / 2)));
 
         for (int attempt = 1; attempt <= 2; attempt++)
         {
@@ -194,14 +291,22 @@ public sealed class TranslationService
                 {
                     if (url.EndsWith("/")) url = url[..^1];
                     if (!url.Contains("/chat/completions")) url += "/chat/completions";
-                    body = JsonSerializer.Serialize(new
+                    var payload = new Dictionary<string, object?>
                     {
-                        model,
-                        messages = new[] { new { role = "user", content = prompt } },
-                        stream = false,
-                        temperature = cfg.Temperature,
-                        max_tokens = predict,
-                    });
+                        ["model"] = model,
+                        ["messages"] = new[] { new { role = "user", content = prompt } },
+                        ["stream"] = false,
+                        ["temperature"] = cfg.Temperature,
+                        ["max_tokens"] = predict,
+                    };
+                    // ModelScope/Qwen 用硬开关关闭思考，不能只靠提示词里的“不要解释”。
+                    if (url.Contains("modelscope", StringComparison.OrdinalIgnoreCase) ||
+                        model.StartsWith("Qwen/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        payload["enable_thinking"] = false;
+                        payload["chat_template_kwargs"] = new { enable_thinking = false };
+                    }
+                    body = JsonSerializer.Serialize(payload);
                 }
                 else
                 {
@@ -234,6 +339,7 @@ public sealed class TranslationService
                 cts.CancelAfter(TimeSpan.FromSeconds(timeout));
 
                 var t0 = Environment.TickCount64;
+                HttpRequestCount++;
                 var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                 {
@@ -244,6 +350,7 @@ public sealed class TranslationService
 
                 var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 var text = style == "openai" ? PickOpenAi(json) : PickOllama(json);
+                text = StripReasoning(text);
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     Logger.Warn($"翻译响应无内容（第 {attempt} 次）");
@@ -270,6 +377,16 @@ public sealed class TranslationService
             await Task.Delay(400, ct).ConfigureAwait(false);
         }
         return null;
+    }
+
+    /// <summary>MiniMax / DeepSeek 等模型可能把推理段和答案一起放在 content 里。</summary>
+    private static string? StripReasoning(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return text;
+        var clean = Regex.Replace(text, "(?is)<think>.*?</think>", "\n").Trim();
+        // 推理段没闭合通常表示 max_tokens 在思考阶段就耗尽了，不能拿来回填字幕。
+        if (clean.StartsWith("<think>", StringComparison.OrdinalIgnoreCase)) return null;
+        return clean;
     }
 
     private static string SafeRead(string s)
@@ -325,7 +442,7 @@ public sealed class TranslationService
 
         if (plain.Count == expect) return plain;
 
-        Logger.Warn($"译文行数 {map.Count}/{plain.Count} 与请求 {expect} 行不一致，缺失行单独重试");
+        Logger.Warn($"译文行数 {map.Count}/{plain.Count} 与请求 {expect} 行不一致，缺失行将合并补漏");
         var fix = new List<string>();
         for (int i = 0; i < expect; i++) fix.Add(i < plain.Count ? plain[i] : "");
         return fix;
@@ -356,11 +473,52 @@ public sealed class TranslationService
         catch { return null; }
     }
 
+    /// <summary>
+    /// 本地小模型偶尔会把 &lt;|hy_...|&gt; 一类特殊标记、角色扮演内容或整段中文长文混进译文，
+    /// 这类结果直接烧进字幕会很难看。这里统一清洗：去掉标记后若剩余内容不可用，
+    /// 就退回到「只保留原译文里像译文的片段」，仍不可用则返回空串让调用方回退原文。
+    /// </summary>
+    private static string ScrubAnswer(string raw, string source, string target)
+    {
+        var s = raw ?? string.Empty;
+        if (s.Length == 0) return string.Empty;
+
+        // 去掉 3b/7b 模型误输出的内部标记，如 <|hy_User|>、<｠hy_end▁of▁sentence｜>、<ａ｜hy Link｜>、</a>
+        var noTag = Regex.Replace(s, @"<[^>]{0,40}hy[^>]{0,40}>", " ");
+        noTag = Regex.Replace(noTag, @"<\s*/?\s*a\s*>", " ");
+        noTag = Regex.Replace(noTag, @"[\uff5c\uff5b\uff5d\uff5e|]", " ");
+        noTag = Regex.Replace(noTag, @"\s+", " ").Trim(' ', '。', '，', '、');
+        s = noTag;
+
+        // 还残留半截尖括号/方括号，多半是标记被截断，直接从那里切掉，避免把乱码烧进字幕
+        int cut = s.IndexOfAny(new[] { '<', '>', '{', '}' });
+        if (cut >= 0) s = s[..cut].Trim();
+
+        // 角色扮演/漏出长句：含换行或明显长于原文的引导词，往往是模型跑题
+        if (Regex.IsMatch(raw ?? "", @"\n")) s = s.Split('\n')[0].Trim();
+        var maxLen = Math.Max(12, source.Length * 4 + 8);
+        if (s.Length > maxLen) return string.Empty;
+        if (s.Contains("我明白您的") || s.Contains("帮我把这份文件") || s.Contains("我找不到对应的翻译") ||
+            s.Contains("我会帮忙把") || s.Contains("我肯定能做到") || s.Contains("从这里开始") ||
+            s.Contains("括号内为") || s.Contains("仅出现一次"))
+            return string.Empty;
+
+        // 目标是对中文而译文几乎没有中文（模型把原文原样吐回或吐了英文），按未翻译处理
+        if (target.StartsWith("zh") && !Regex.IsMatch(s, "[\u4e00-\u9fff]") && Regex.IsMatch(source, "[A-Za-z]"))
+            return string.Empty;
+
+        return s.Trim();
+    }
+
     public async Task<(bool ok, string msg)> Ping(AppSettings cfg, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(cfg.AiEndpoint)) return (false, "未填写翻译端点");
+        var lang = LanguageCatalog.PromptName(cfg.TargetLanguage);
+        var pingPrompt = IsHunyuan(cfg)
+            ? $"Translate the following segment into {LanguageCatalog.EnglishName(cfg.TargetLanguage)}, without additional explanation.\n\nHello, welcome to the demonstration."
+            : $"把下面文本翻译成{lang}，只输出译文：\nHello, welcome to the demonstration.";
         var got = await Once(cfg.AiEndpoint, cfg.AiModel, cfg.AiApiKey, cfg.TranslateEngine,
-            "把下面文本翻译成简体中文，只输出译文：\nHello, welcome to the demonstration.", 1, cfg, ct).ConfigureAwait(false);
+            pingPrompt, 1, cfg, ct).ConfigureAwait(false);
         return got == null || string.IsNullOrWhiteSpace(got[0])
             ? (false, "端点无响应或模型不可用：" + cfg.AiModel)
             : (true, "连接正常，译文：" + got[0]);

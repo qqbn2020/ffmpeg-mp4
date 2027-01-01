@@ -61,34 +61,75 @@ public sealed class JobRunner
 
             // ---------- 3. 字幕 ----------
             string? srt = null;
-            if ((job.BurnSubtitle || job.TranslateSubtitle) && media.Subtitles.Count > 0)
+            if (job.BurnSubtitle || job.TranslateSubtitle)
             {
-                ui(() => { job.Status = JobStatus.Extracting; job.Message = "提取字幕轨…"; });
-                var files = await _srt.ExtractAsync(job.FilePath, temp, media.Subtitles, ct).ConfigureAwait(false);
-                var (track, file, kind) = _srt.PickSource(media.Subtitles, files, job.SubTrackIndex);
+                string? sourceFile = null;
+                string sourceLang = "";
+                string sourceLabel = "";
 
-                if (track == null)
+                if (job.HasExternalSubtitle)
                 {
-                    ui(() => job.SubHint = "未找到可用字幕轨");
-                    Logger.Warn($"{job.FileName}：没有可导出的字幕轨");
+                    ui(() => { job.Status = JobStatus.Extracting; job.Message = "读取本地字幕…"; });
+                    if (!File.Exists(job.ExternalSubtitlePath))
+                    {
+                        ui(() => job.SubHint = "本地字幕文件不存在");
+                        Logger.Warn($"{job.FileName}：指定的本地字幕不存在：{job.ExternalSubtitlePath}");
+                    }
+                    else
+                    {
+                        var extSrt = await _srt.EnsureSrtAsync(job.ExternalSubtitlePath, temp, ct).ConfigureAwait(false);
+                        if (extSrt == null)
+                        {
+                            ui(() => job.SubHint = "本地字幕无法读取（格式不支持或已损坏）");
+                            Logger.Warn($"{job.FileName}：本地字幕无法转换：{job.ExternalSubtitlePath}");
+                        }
+                        else
+                        {
+                            sourceFile = extSrt;
+                            sourceLang = SrtService.DetectLanguageFromFile(job.ExternalSubtitlePath);
+                            if (sourceLang.Length == 0)
+                                sourceLang = SrtService.DetectLanguageFromText(
+                                    await File.ReadAllTextAsync(extSrt, ct).ConfigureAwait(false));
+                            sourceLabel = Path.GetFileName(job.ExternalSubtitlePath);
+                            Logger.Info($"{job.FileName}：使用本地字幕 {sourceLabel}（识别语言：" +
+                                        (sourceLang.Length > 0 ? LanguageCatalog.Display(sourceLang) : "未识别") + "）");
+                        }
+                    }
+                }
+                else if (media.Subtitles.Count > 0)
+                {
+                    ui(() => { job.Status = JobStatus.Extracting; job.Message = "提取字幕轨…"; });
+                    var files = await _srt.ExtractAsync(job.FilePath, temp, media.Subtitles, ct).ConfigureAwait(false);
+                    var (track, file, _) = _srt.PickSource(media.Subtitles, files, job.SubTrackIndex);
+
+                    if (track == null)
+                    {
+                        ui(() => job.SubHint = "未找到可用字幕轨");
+                        Logger.Warn($"{job.FileName}：没有可导出的字幕轨");
+                    }
+                    else
+                    {
+                        sourceFile = file;
+                        sourceLang = LanguageCatalog.FromTrack(track);
+                        sourceLabel = track.Display;
+                    }
                 }
                 else
                 {
-                    var mode = kind switch
-                    {
-                        "zh-s" => "简体直出",
-                        "zh-t" => "繁→简(" + (_cfg.ZhMode switch { "ai" => "大模型", "opencc" => "OpenCC", _ => "内置词典" }) + ")",
-                        _ => job.TranslateSubtitle ? "AI 翻译" : "原样烧录",
-                    };
-                    ui(() => job.SubHint = $"{track.Display} → {mode}");
-
-                    var target = Path.Combine(temp, Path.GetFileNameWithoutExtension(job.FileName) + ".zh.srt");
-                    srt = await BuildTargetSrtAsync(job, kind, file, target, ct).ConfigureAwait(false);
+                    ui(() => job.SubHint = "无字幕轨");
                 }
-            }
-            else if (media.Subtitles.Count == 0)
-            {
-                ui(() => job.SubHint = "无字幕轨");
+
+                if (sourceFile != null)
+                {
+                    var targetLang = job.EffTargetLanguage;
+                    var mode = DescribeMode(job, sourceLang, targetLang);
+                    ui(() => job.SubHint = $"{sourceLabel} → {mode}");
+                    Logger.Info($"{job.FileName}：字幕 {sourceLabel} → {mode}");
+
+                    var target = Path.Combine(temp,
+                        Path.GetFileNameWithoutExtension(job.FileName) + "." + LanguageCatalog.Normalize(targetLang).ToLowerInvariant() + ".ass");
+                    srt = await BuildTargetSrtAsync(job, sourceLang, sourceFile, targetLang, target, ui, ct).ConfigureAwait(false);
+                }
             }
 
             // ---------- 4. 压制 ----------
@@ -100,7 +141,13 @@ public sealed class JobRunner
                 {
                     job.Progress = p.Ratio * 100;
                     job.SpeedText = string.IsNullOrEmpty(p.Speed) ? "" : p.Speed;
-                    var remain = media.DurationSec * (1 - p.Ratio);
+                    var clipSeconds = media.DurationSec;
+                    if (TimeSpan.TryParse(job.ClipDuration, System.Globalization.CultureInfo.InvariantCulture, out var clipTs))
+                        clipSeconds = clipTs.TotalSeconds;
+                    else if (double.TryParse(job.ClipDuration, System.Globalization.NumberStyles.Float,
+                                 System.Globalization.CultureInfo.InvariantCulture, out var clipSec))
+                        clipSeconds = clipSec;
+                    var remain = clipSeconds * (1 - p.Ratio);
                     if (double.TryParse((p.Speed ?? "").TrimEnd('x'), out var sp) && sp > 0.01)
                         job.EtaText = "剩余 " + MediaInfo.FormatDuration(remain / sp);
                 });
@@ -160,52 +207,27 @@ public sealed class JobRunner
         }
     }
 
-    /// <summary>把源字幕整理成要烧录的简体中文 srt。</summary>
-    private async Task<string?> BuildTargetSrtAsync(JobItem job, string kind, string sourceFile, string target, CancellationToken ct)
+    /// <summary>卡片/抽屉上那句「源 → 做了什么」的说明。</summary>
+    private string DescribeMode(JobItem job, string sourceLang, string targetLang)
     {
-        string baseFile = sourceFile;
+        var targetName = LanguageCatalog.Display(targetLang);
+        if (LanguageCatalog.Same(sourceLang, targetLang))
+            return $"已是{targetName}，无需翻译";
 
-        // 繁→简：默认用内置词典（零依赖、毫秒级、绝不改行数）；
-        // 显式选了 OpenCC 就先试它，选了大模型就跳过本地转换进 AI 链路。
-        if (kind == "zh-t")
-        {
-            if (_cfg.ZhMode == "ai")
-            {
-                Logger.Info("按设置使用大模型做繁转简");
-                kind = "other";
-            }
-            else
-            {
-                var t2s = Path.ChangeExtension(sourceFile, ".t2s.srt");
-                bool done = false;
+        if (sourceLang == "zh-Hant" && targetLang == "zh-Hans" && _cfg.ZhMode != "ai")
+            return "繁→简(" + (_cfg.ZhMode switch { "opencc" => "OpenCC", _ => "内置词典" }) + ")";
 
-                if (_cfg.ZhMode == "opencc")
-                {
-                    done = await _srt.OpenccAsync(sourceFile, t2s, ct).ConfigureAwait(false);
-                    if (done) Logger.Ok("OpenCC 繁转简完成");
-                    else Logger.Warn("OpenCC 不可用，自动改用内置繁简词典");
-                }
+        if (!job.TranslateSubtitle)
+            return "原样烧录（未开启翻译）";
 
-                if (!done && ZhConvert.Available)
-                {
-                    int diff = ZhConvertFile(sourceFile, t2s);
-                    if (diff >= 0)
-                    {
-                        done = true;
-                        baseFile = t2s;
-                        Logger.Ok($"内置繁简词典转换完成，共改动 {diff} 个字符（字表 {ZhConvert.CharCount} 条 / 词组 {ZhConvert.PhraseCount} 条）");
-                    }
-                }
+        return $"AI 翻译 → {targetName}";
+    }
 
-                if (!done)
-                {
-                    Logger.Warn("本地繁转简不可用（内置词典与 OpenCC 都没生效），改由大模型转简体");
-                    kind = "other";
-                }
-            }
-        }
-
-        var entries = SrtService.Parse(baseFile);
+    /// <summary>把源字幕整理成要烧录的 ASS（带字体/颜色/双语顺序）。</summary>
+    private async Task<string?> BuildTargetSrtAsync(JobItem job, string sourceLang, string sourceFile,
+        string targetLang, string target, Action<Action> ui, CancellationToken ct)
+    {
+        var entries = SrtService.Parse(sourceFile);
         if (entries.Count == 0)
         {
             Logger.Warn("字幕解析后为空，将不烧录字幕");
@@ -214,8 +236,55 @@ public sealed class JobRunner
 
         SrtService.Shift(entries, job.SubOffsetSec);
 
-        if ((kind == "other" || kind == "en") && job.TranslateSubtitle)
+        // 记录原文（双语字幕的第二行、以及判断译文是否真的变了）
+        var originals = entries.Select(e => string.Join(" ", e.Lines.Select(x => x.Trim())).Trim()).ToList();
+
+        bool same = LanguageCatalog.Same(sourceLang, targetLang);
+        bool localZh = sourceLang == "zh-Hant" && targetLang == "zh-Hans" && _cfg.ZhMode != "ai";
+
+        if (same)
         {
+            Logger.Info($"{job.FileName}：源字幕已是 {LanguageCatalog.Display(targetLang)}，跳过翻译");
+            ui(() => job.SubHint = "已是目标语言，无需翻译");
+        }
+        else if (localZh)
+        {
+            // 繁→简：内置词典零依赖、毫秒级、绝不改行数；显式选 OpenCC 就先试它。
+            bool done = false;
+            if (_cfg.ZhMode == "opencc")
+            {
+                var t2s = Path.ChangeExtension(sourceFile, ".t2s.srt");
+                done = await _srt.OpenccAsync(sourceFile, t2s, ct).ConfigureAwait(false);
+                if (done)
+                {
+                    entries = SrtService.Parse(t2s);
+                    Logger.Ok("OpenCC 繁转简完成");
+                }
+                else Logger.Warn("OpenCC 不可用，自动改用内置繁简词典");
+            }
+            if (!done && ZhConvert.Available)
+            {
+                int diff = 0;
+                foreach (var e in entries)
+                    for (int i = 0; i < e.Lines.Count; i++)
+                    {
+                        var c = ZhConvert.ToSimple(e.Lines[i]);
+                        diff += ZhConvert.DiffCount(e.Lines[i], c);
+                        e.Lines[i] = c;
+                    }
+                Logger.Ok($"内置繁简词典转换完成，共改动 {diff} 个字符");
+            }
+            else if (!done)
+            {
+                Logger.Warn("本地繁转简不可用，改由大模型转简体");
+                localZh = false;
+            }
+        }
+
+        bool needAi = !same && !localZh && job.TranslateSubtitle;
+        if (needAi)
+        {
+            ui(() => { job.Status = JobStatus.Translating; job.Message = "AI 翻译字幕中…"; });
             var texts = new List<string>();
             var map = new List<(int e, int l)>();
             for (int i = 0; i < entries.Count; i++)
@@ -229,7 +298,7 @@ public sealed class JobRunner
                 job.SubProgress = p.total > 0 ? p.done * 100.0 / p.total : 0;
             });
 
-            var translated = await Translator.TranslateLinesAsync(texts, Snapshot(job), job, prog, ct).ConfigureAwait(false);
+            var translated = await Translator.TranslateLinesAsync(texts, Snapshot(job), job, prog, ct, targetLang).ConfigureAwait(false);
 
             for (int k = 0; k < map.Count; k++)
             {
@@ -239,16 +308,37 @@ public sealed class JobRunner
             Logger.Info($"{job.FileName}：翻译完成 {translated.Count} 行，缓存命中 {Translator.CacheHits} 次");
         }
 
-        // 统一按显示宽度重新断行
-        foreach (var e in entries)
+        // 译文与原文完全一致（比如外语片名没变）就不做双语，避免上下两行重复
+        var primaryTexts = entries.Select(e => string.Join(" ", e.Lines.Select(x => x.Trim())).Trim()).ToList();
+        bool bilingual = job.Bilingual && primaryTexts.Count == originals.Count
+                         && primaryTexts.Where((t, i) => t != originals[i]).Any();
+
+        int wrap = Math.Max(20, job.WrapWidth);
+        var assLines = new List<SrtService.AssLine>(entries.Count);
+
+        for (int i = 0; i < entries.Count; i++)
         {
-            var joined = string.Join(" ", e.Lines.Select(x => x.Trim())).Trim();
-            e.Lines.Clear();
-            foreach (var w in SrtService.Wrap(joined, Math.Max(20, job.WrapWidth))) e.Lines.Add(w);
+            var primary = SrtService.Wrap(primaryTexts[i], wrap);
+            if (!bilingual)
+            {
+                assLines.Add(new SrtService.AssLine { Start = entries[i].Start, End = entries[i].End, Top = primary });
+                continue;
+            }
+
+            var secondary = SrtService.Wrap(originals[i], wrap);
+            bool targetOnTop = job.BilingualTop != "secondary";
+            assLines.Add(new SrtService.AssLine
+            {
+                Start = entries[i].Start,
+                End = entries[i].End,
+                Top = targetOnTop ? primary : secondary,
+                Bottom = targetOnTop ? secondary : primary,
+            });
         }
 
-        SrtService.Write(target, entries);
-        Logger.Info($"{job.FileName}：生成烧录用字幕 {entries.Count} 条");
+        var style = AssStyle.From(job);
+        SrtService.WriteAss(target, assLines, style, bilingual);
+        Logger.Info($"{job.FileName}：生成烧录用字幕 {entries.Count} 条" + (bilingual ? "（双语）" : ""));
         return target;
     }
 

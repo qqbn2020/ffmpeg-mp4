@@ -11,12 +11,10 @@
     <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
     <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas</FontFamily>
 
-    <!-- 基础文字 -->
-    <!-- 基础文字：不设 FontFamily，让窗口级 UiFont 继承生效，
-         否则 ContentPresenter 自动生成的 TextBlock 会被这里的样式覆盖，图标字形会变豆腐块 -->
+    <!-- 基础文字：字体与前景都交给窗口/按钮继承。
+         若在这里设置 Foreground，会把 AccentButton 的白字和 DangerButton 的红字覆盖成正文色。 -->
     <Style TargetType="TextBlock">
         <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Foreground" Value="{DynamicResource Text1Brush}"/>
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
     </Style>
@@ -84,13 +82,13 @@
         <Setter Property="Padding" Value="13,0"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Foreground" Value="{DynamicResource Text1Brush}"/>
-        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Background" Value="{DynamicResource LayerAltBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="b" CornerRadius="9" Background="{TemplateBinding Background}"
+                    <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -103,8 +101,13 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="b" Property="Background" Value="{DynamicResource PressedBrush}"/>
                         </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.42"/>
+                            <Setter TargetName="b" Property="Background" Value="{DynamicResource LayerAltBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource Text3Brush}"/>
+                            <Setter Property="Opacity" Value="0.58"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -119,7 +122,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="b" CornerRadius="9" Background="{DynamicResource AccentGradientBrush}"
+                    <Border x:Name="b" CornerRadius="8" Background="{DynamicResource AccentBrush}"
+                            BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
@@ -131,7 +135,10 @@
                             <Setter TargetName="b" Property="Opacity" Value="0.85"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.4"/>
+                            <Setter TargetName="b" Property="Background" Value="{DynamicResource LayerAltBrush}"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource StrokeBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource Text3Brush}"/>
+                            <Setter Property="Opacity" Value="0.58"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -140,19 +147,23 @@
     </Style>
 
     <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+        <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource Text2Brush}"/>
     </Style>
 
     <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
         <Setter Property="Foreground" Value="{DynamicResource ErrBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource ErrSoftBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ErrStrokeBrush}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
     <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
         <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
         <Setter Property="Width" Value="34"/>
         <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
     </Style>
 

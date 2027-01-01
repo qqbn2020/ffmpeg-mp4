@@ -47,6 +47,8 @@ public sealed class MainViewModel : ObservableObject
         TestAiCmd = new RelayCommand(_ => TestAi());
         PickOutputCmd = new RelayCommand(_ => PickOutputDir());
         OpenToolDirCmd = new RelayCommand(_ => ShellOpen(AppContext.BaseDirectory));
+        PickSubtitleFileCmd = new RelayCommand(_ => PickSubtitleFile(), _ => SelectedJob != null);
+        ClearSubtitleFileCmd = new RelayCommand(_ => ClearSubtitleFile(), _ => SelectedJob != null);
 
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); Settings.Save(); };
@@ -73,7 +75,32 @@ public sealed class MainViewModel : ObservableObject
     public static IReadOnlyList<string> Presets { get; } = new[] { "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow" };
     public static IReadOnlyList<string> AudioModes { get; } = new[] { "aac", "copy", "mp3", "ac3", "none" };
     public static IReadOnlyList<string> Engines { get; } = new[] { "ollama", "openai", "off" };
-    public static IReadOnlyList<string> AfterDoneOptions { get; } = new[] { "none", "toast", "openFolder", "exit" };
+    public static IReadOnlyList<string> AfterDoneOptions { get; } = new[] { "none", "toast", "openFolder", "exit", "shutdown" };
+
+    /// <summary>字幕目标语言（下拉显示中文名，值为规范代码）。</summary>
+    public IReadOnlyList<LanguageOption> TargetLanguages => LanguageCatalog.All;
+    public IReadOnlyList<Choice> ResolutionPresets => Models.ResolutionPresets.All;
+    public IReadOnlyList<Choice> BilingualTops => LanguageCatalog.BilingualTops;
+
+    /// <summary>“批量结束后”下拉（显示中文，值为内部代码）。</summary>
+    public static IReadOnlyList<Choice> AfterDoneChoices { get; } = new List<Choice>
+    {
+        new() { Code = "toast", Label = "弹窗提示" },
+        new() { Code = "openFolder", Label = "打开输出目录" },
+        new() { Code = "shutdown", Label = "关闭电脑" },
+        new() { Code = "exit", Label = "退出程序" },
+        new() { Code = "none", Label = "不做任何事" },
+    };
+
+    /// <summary>“批量结束后”下拉的显示名，内部仍存英文代码。</summary>
+    public static string AfterDoneLabel(string code) => code switch
+    {
+        "toast" => "弹窗提示",
+        "openFolder" => "打开输出目录",
+        "exit" => "退出程序",
+        "shutdown" => "关闭电脑",
+        _ => "不做任何事",
+    };
 
     public bool IsDark
     {
@@ -99,6 +126,8 @@ public sealed class MainViewModel : ObservableObject
             Raise(nameof(SelectedSubTrack));
             Raise(nameof(SelectedAudioTrack));
             RemoveCmd.Refresh();
+            PickSubtitleFileCmd.Refresh();
+            ClearSubtitleFileCmd.Refresh();
         }
     }
 
@@ -272,6 +301,8 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand TestAiCmd { get; }
     public RelayCommand PickOutputCmd { get; }
     public RelayCommand OpenToolDirCmd { get; }
+    public RelayCommand PickSubtitleFileCmd { get; }
+    public RelayCommand ClearSubtitleFileCmd { get; }
 
     // ---------------- 添加 ----------------
     private void PickFiles()
@@ -295,6 +326,44 @@ public sealed class MainViewModel : ObservableObject
     {
         var dlg = new OpenFolderDialog { Title = "选择输出目录" };
         if (dlg.ShowDialog() == true) Settings.OutputDir = dlg.FolderName;
+    }
+
+    /// <summary>为当前选中的视频指定本地字幕文件（.srt / .ass / .ssa / .vtt）。</summary>
+    private void PickSubtitleFile()
+    {
+        var j = SelectedJob;
+        if (j == null) return;
+        var dlg = new OpenFileDialog
+        {
+            Title = "选择本地字幕文件",
+            Filter = "字幕文件|*.srt;*.ass;*.ssa;*.vtt|所有文件|*.*",
+            CheckFileExists = true,
+        };
+        // 默认从视频所在目录找
+        if (Directory.Exists(j.SourceDir)) dlg.InitialDirectory = j.SourceDir;
+        if (dlg.ShowDialog() == true) ApplySubtitleFile(j, dlg.FileName);
+    }
+
+    /// <summary>供拖放或 CLI 复用：给指定任务设置本地字幕并刷新概览。</summary>
+    public void ApplySubtitleFile(JobItem j, string path)
+    {
+        _loadingJob = true;
+        j.ExternalSubtitlePath = path;
+        _loadingJob = false;
+        j.IsCustom = true;
+        j.SubHint = DescribeSubs(j);
+        Logger.Info($"{j.FileName}：使用本地字幕 {path}");
+    }
+
+    private void ClearSubtitleFile()
+    {
+        var j = SelectedJob;
+        if (j == null) return;
+        _loadingJob = true;
+        j.ExternalSubtitlePath = "";
+        _loadingJob = false;
+        j.IsCustom = true;
+        j.SubHint = DescribeSubs(j);
     }
 
     /// <summary>支持拖入文件与文件夹混合；root 决定输出目录是否镜像子目录结构。</summary>
@@ -388,30 +457,48 @@ public sealed class MainViewModel : ObservableObject
         catch { /* 探测失败不阻塞 */ }
     }
 
-    /// <summary>抽屉顶部的字幕概览：几条轨、默认选哪条、走哪条路径。</summary>
+    /// <summary>抽屉顶部的字幕概览：字幕来源、最终语言、走不走翻译。</summary>
     private string DescribeSubs(JobItem j)
     {
-        if (j.SubtitleTracks.Count == 0) return "该视频没有内封字幕轨，将只做转码压制";
+        if (!j.BurnSubtitle && !j.TranslateSubtitle)
+            return j.SubtitleTracks.Count > 0
+                ? $"{j.SubtitleTracks.Count} 条字幕轨 · 当前未开启烧录，仅转码"
+                : "当前未开启烧录，仅转码";
 
-        var pick = Services.SrtService.Predict(j.SubtitleTracks);
+        var target = j.EffTargetLanguage;
+        string targetName = LanguageCatalog.Display(target);
+        string tail = j.Bilingual ? " · 双语" : "";
+        string res = j.EffResolution() is var (w, h) && w > 0 ? $" · 输出 {h}p" : "";
+
+        if (j.HasExternalSubtitle)
+        {
+            var extLang = Services.SrtService.DetectLanguageFromFile(j.ExternalSubtitlePath);
+            string langName = extLang.Length > 0 ? LanguageCatalog.Display(extLang) : "未识别语言";
+            string what = extLang.Length > 0 && LanguageCatalog.Same(extLang, target)
+                ? "已是目标语言，无需翻译"
+                : (j.TranslateSubtitle ? $"翻译为{targetName}" : "原样烧录");
+            return $"本地字幕「{Path.GetFileName(j.ExternalSubtitlePath)}」· {langName} → {what}{tail}{res}";
+        }
+
+        if (j.SubtitleTracks.Count == 0) return "该视频没有内封字幕轨，可手动选择本地字幕文件" + tail + res;
+
+        var pick = j.SubTrackIndex >= 0
+            ? j.SubtitleTracks.FirstOrDefault(t => t.Index == j.SubTrackIndex) ?? Services.SrtService.Predict(j.SubtitleTracks)
+            : Services.SrtService.Predict(j.SubtitleTracks);
         if (pick == null) return $"{j.SubtitleTracks.Count} 条字幕轨";
 
-        if (!j.BurnSubtitle && !j.TranslateSubtitle)
-            return $"{j.SubtitleTracks.Count} 条字幕轨 · 当前未开启烧录，仅转码";
+        var lang = LanguageCatalog.FromTrack(pick);
+        string mode;
+        if (lang.Length > 0 && LanguageCatalog.Same(lang, target))
+            mode = "已是目标语言，无需翻译";
+        else if (lang == "zh-Hant" && target == "zh-Hans" && Settings.ZhMode != "ai")
+            mode = Settings.ZhMode == "opencc"
+                ? (_tools.HasOpencc ? "OpenCC 繁转简" : "内置词典繁转简")
+                : (Services.ZhConvert.Available ? "内置词典繁转简" : "AI 翻译为简体中文");
+        else
+            mode = j.TranslateSubtitle ? $"AI 翻译为{targetName}" : "原样烧录";
 
-        string mode = pick.Kind switch
-        {
-            "zh-s" => "简体直出",
-            "zh-t" => Settings.ZhMode switch
-            {
-                "ai" => "大模型繁转简",
-                "opencc" => _tools.HasOpencc ? "OpenCC 繁转简" : "内置词典繁转简（未找到 OpenCC）",
-                _ => Services.ZhConvert.Available ? "内置词典繁转简" : (_tools.HasOpencc ? "OpenCC 繁转简" : "AI 翻译（无本地词典）"),
-            },
-            "en" => j.TranslateSubtitle ? "AI 翻译为简体中文" : "英文原样烧录",
-            _ => j.TranslateSubtitle ? "AI 翻译为简体中文" : "原样烧录",
-        };
-        return $"{j.SubtitleTracks.Count} 条字幕轨 · 默认「{pick.Display}」→ {mode}";
+        return $"{j.SubtitleTracks.Count} 条字幕轨 · 「{pick.Display}」→ {mode}{tail}{res}";
     }
 
     private void OnJobChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -422,10 +509,12 @@ public sealed class MainViewModel : ObservableObject
         if (e.PropertyName == nameof(JobItem.EtaText))
             Raise(nameof(GlobalEta));
 
-        // 影响字幕路径的开关变了，概览要跟着改口径
+        // 影响字幕路径的开关、语言、双语、分辨率变了，概览要跟着改口径
         if (sender is JobItem jj && ReferenceEquals(jj, SelectedJob) &&
             (e.PropertyName == nameof(JobItem.BurnSubtitle) || e.PropertyName == nameof(JobItem.TranslateSubtitle)
-             || e.PropertyName == nameof(JobItem.SubTrackIndex)))
+             || e.PropertyName == nameof(JobItem.SubTrackIndex) || e.PropertyName == nameof(JobItem.TargetLanguage)
+             || e.PropertyName == nameof(JobItem.Bilingual) || e.PropertyName == nameof(JobItem.ExternalSubtitlePath)
+             || e.PropertyName == nameof(JobItem.ResolutionPreset) || e.PropertyName == nameof(JobItem.LimitResolution)))
             jj.SubHint = DescribeSubs(jj);
 
         if (_loadingJob || sender is not JobItem j || !ReferenceEquals(j, SelectedJob)) return;
@@ -437,11 +526,14 @@ public sealed class MainViewModel : ObservableObject
     private static readonly HashSet<string> SettingNames = new()
     {
         nameof(JobItem.TargetFormat), nameof(JobItem.VideoCodec), nameof(JobItem.Preset), nameof(JobItem.Crf),
-        nameof(JobItem.LimitResolution), nameof(JobItem.MaxWidth), nameof(JobItem.MaxHeight), nameof(JobItem.TargetSize),
+        nameof(JobItem.LimitResolution), nameof(JobItem.ResolutionPreset), nameof(JobItem.MaxWidth), nameof(JobItem.MaxHeight), nameof(JobItem.TargetSize),
         nameof(JobItem.AudioMode), nameof(JobItem.AudioBitrateK), nameof(JobItem.TwoPassEnabled),
         nameof(JobItem.FaststartEnabled), nameof(JobItem.KeepMetadata), nameof(JobItem.KeepChapters),
-        nameof(JobItem.BurnSubtitle), nameof(JobItem.TranslateSubtitle), nameof(JobItem.SubFont),
-        nameof(JobItem.SubFontSize), nameof(JobItem.WrapWidth), nameof(JobItem.SubOffsetSec),
+        nameof(JobItem.BurnSubtitle), nameof(JobItem.TranslateSubtitle), nameof(JobItem.TargetLanguage),
+        nameof(JobItem.Bilingual), nameof(JobItem.BilingualTop), nameof(JobItem.ExternalSubtitlePath),
+        nameof(JobItem.SubFont), nameof(JobItem.SubFontSize), nameof(JobItem.WrapWidth), nameof(JobItem.SubOffsetSec),
+        nameof(JobItem.SubPrimaryColor), nameof(JobItem.SubSecondaryColor), nameof(JobItem.SubOutlineColor),
+        nameof(JobItem.SubOutlineWidth), nameof(JobItem.SubMarginV),
         nameof(JobItem.BatchSize), nameof(JobItem.ContextLines),
         nameof(JobItem.VideoTrackIndex), nameof(JobItem.AudioTrackIndex), nameof(JobItem.SubTrackIndex),
         nameof(JobItem.ClipStart), nameof(JobItem.ClipDuration), nameof(JobItem.ExtraArgs), nameof(JobItem.OutputOverride),
@@ -519,14 +611,40 @@ public sealed class MainViewModel : ObservableObject
 
     private void StartOne(JobItem? job)
     {
-        if (job == null) return;
+        if (job == null || !job.CanStart || IsRunning) return;
         RebuildRuntime();
-        job.Cts = new CancellationTokenSource();
+        if (!_tools.HasFfmpeg)
+        {
+            _ = EnsureEngineAsync();
+            MessageBox.Show("FFmpeg 尚未就绪，请等待内置引擎释放完成后重试，或先在设置中指定工具路径。",
+                "引擎未就绪", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _batchCts = new CancellationTokenSource();
+        _gate = new SemaphoreSlim(Math.Max(1, Settings.MaxParallel));
+        _active = 1;
+        IsRunning = true;
+        job.Cts = CancellationTokenSource.CreateLinkedTokenSource(_batchCts.Token);
         _ = Task.Run(async () =>
         {
-            await _gate.WaitAsync();
-            try { await _runner.RunAsync(job, a => _ui.Invoke(a), job.Cts.Token); }
-            finally { _gate.Release(); }
+            try
+            {
+                await _gate.WaitAsync();
+                await _runner.RunAsync(job, a => _ui.Invoke(a), job.Cts.Token);
+            }
+            catch (Exception ex)
+            {
+                Logger.Err($"{job.FileName} 异常：{ex.Message}");
+                _ui.Invoke(() => { job.Status = JobStatus.Failed; job.Message = ex.Message; });
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _active);
+                _gate.Release();
+                _runner.Translator.SaveCache();
+                _ui.Invoke(() => { IsRunning = false; Raise(nameof(RunningText)); Stats(); });
+            }
         });
     }
 
@@ -559,6 +677,13 @@ public sealed class MainViewModel : ObservableObject
                 break;
             case "exit":
                 _ui.Invoke(() => Application.Current.Shutdown());
+                break;
+            case "shutdown":
+                Logger.Ok("任务全部完成，60 秒后关闭电脑");
+                _ui.Invoke(() => MessageBox.Show(
+                    $"完成 {DoneCount} 个，失败 {FailedCount} 个。\r\n\r\n电脑将在 60 秒后关机（可用 shutdown /a 取消）。",
+                    "字幕压制工作台", MessageBoxButton.OK, MessageBoxImage.Information));
+                ProcessStart("shutdown.exe", "/s /t 60");
                 break;
         }
     }

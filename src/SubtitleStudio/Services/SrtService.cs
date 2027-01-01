@@ -12,6 +12,16 @@ public sealed class SrtEntry
     public List<string> Lines { get; } = new();
 }
 
+/// <summary>烧录字幕的外观样式（来自全局设置或单条任务覆盖）。</summary>
+public sealed record AssStyle(string Font, int FontSize, string Primary, string Secondary, string Outline, int OutlineWidth, int MarginV)
+{
+    public static AssStyle From(JobItem job) => new(
+        string.IsNullOrWhiteSpace(job.SubFont) ? "KaiTi" : job.SubFont.Trim(),
+        Math.Clamp(job.SubFontSize, 8, 200),
+        job.SubPrimaryColor, job.SubSecondaryColor, job.SubOutlineColor,
+        Math.Clamp(job.SubOutlineWidth, 0, 10), Math.Max(0, job.SubMarginV));
+}
+
 /// <summary>字幕提取 / SRT 解析 / 清洗 / 断行 / 时间偏移 / OpenCC 繁转简。</summary>
 public sealed class SrtService
 {
@@ -114,6 +124,104 @@ public sealed class SrtService
         try { return new FileInfo(f).Length; } catch { return 0; }
     }
 
+    // ---------------- 外部字幕文件 ----------------
+
+    private static readonly string[] HansTokens = { "zh-hans", "zh-s", "zh-cn", "zh_cn", "chs", "sc", "gb", "gb2312", "simplified", "简体", "简中" };
+    private static readonly string[] HantTokens = { "zh-hant", "zh-t", "zh-tw", "zh-tw", "cht", "tc", "big5", "traditional", "繁體", "繁体", "繁中" };
+
+    /// <summary>本地字幕文件的语言：先看文件名里的语言标记（.chs / .en / .ja…），再看内容文字系统；都判不出返回空串。</summary>
+    public static string DetectLanguageFromFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        var name = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+        var tokens = Regex.Split(name, @"[^a-z0-9\u4e00-\u9fff]+").Where(t => t.Length > 0).ToList();
+        var joined = name.Replace('_', '-');
+
+        foreach (var t in HantTokens)
+            if (joined.Contains(t, StringComparison.Ordinal) || tokens.Contains(t)) return "zh-Hant";
+        foreach (var t in HansTokens)
+            if (joined.Contains(t, StringComparison.Ordinal) || tokens.Contains(t)) return "zh-Hans";
+
+        foreach (var t in new[] { "english", "eng", "en" })
+            if (tokens.Contains(t)) return "en";
+        foreach (var t in new[] { "japanese", "jpn", "jp", "ja", "日语", "日文" })
+            if (tokens.Contains(t)) return "ja";
+        foreach (var t in new[] { "korean", "kor", "ko", "韩语", "韩文" })
+            if (tokens.Contains(t)) return "ko";
+        foreach (var t in new[] { "spa", "es" })
+            if (tokens.Contains(t)) return "es";
+        foreach (var t in new[] { "fre", "fra", "fr" })
+            if (tokens.Contains(t)) return "fr";
+        foreach (var t in new[] { "ger", "deu", "de" })
+            if (tokens.Contains(t)) return "de";
+        foreach (var t in new[] { "rus", "ru" })
+            if (tokens.Contains(t)) return "ru";
+        foreach (var t in new[] { "por", "pt" })
+            if (tokens.Contains(t)) return "pt";
+        foreach (var t in new[] { "ita", "it" })
+            if (tokens.Contains(t)) return "it";
+        foreach (var t in new[] { "ara", "ar" })
+            if (tokens.Contains(t)) return "ar";
+        foreach (var t in new[] { "tha", "th" })
+            if (tokens.Contains(t)) return "th";
+        foreach (var t in new[] { "vie", "vi" })
+            if (tokens.Contains(t)) return "vi";
+        foreach (var t in new[] { "tur", "tr" })
+            if (tokens.Contains(t)) return "tr";
+
+        try
+        {
+            var text = File.ReadAllText(path, Encoding.UTF8);
+            return DetectLanguageFromText(text);
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>按文字系统推断语言：假名→日语、谚文→韩语、西里尔→俄语、汉字→简/繁、纯拉丁→英语。</summary>
+    public static string DetectLanguageFromText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var sample = text.Length > 40000 ? text[..40000] : text;
+        int kana = 0, hangul = 0, cjk = 0, cyr = 0, arab = 0, thai = 0, latin = 0, trad = 0;
+        const string tradOnly = "這個們說時會來對開關還讓給過現點發現實經樣區間變動問題與為認識覺書電話語讀寫看見氣車愛買賣錢師學習體華東門馬鳥魚國圖畫歸為與專業團結轉帳陽陰雲風飛飯館";
+        foreach (var ch in sample)
+        {
+            if (ch >= '\u3040' && ch <= '\u30ff') kana++;
+            else if (ch >= '\uac00' && ch <= '\ud7af') hangul++;
+            else if (ch >= '\u4e00' && ch <= '\u9fff') { cjk++; if (tradOnly.Contains(ch)) trad++; }
+            else if (ch >= '\u0400' && ch <= '\u04ff') cyr++;
+            else if (ch >= '\u0600' && ch <= '\u06ff') arab++;
+            else if (ch >= '\u0e00' && ch <= '\u0e7f') thai++;
+            else if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) latin++;
+        }
+        if (kana >= 4 && kana * 6 >= cjk) return "ja";
+        if (hangul >= 4) return "ko";
+        if (cyr >= 6) return "ru";
+        if (arab >= 6) return "ar";
+        if (thai >= 6) return "th";
+        if (cjk >= 6)
+            return trad > 0 && trad * 12 >= cjk ? "zh-Hant" : "zh-Hans";
+        if (latin >= 12) return "en";
+        return "";
+    }
+
+    /// <summary>把外部字幕统一成 SRT：.srt 原样返回；.ass/.ssa/.vtt 用 ffmpeg 转换到临时目录。</summary>
+    public async Task<string?> EnsureSrtAsync(string source, string tempDir, CancellationToken ct)
+    {
+        if (!File.Exists(source)) return null;
+        var ext = Path.GetExtension(source).ToLowerInvariant();
+        if (ext == ".srt") return source;
+        if (!_tools.HasFfmpeg) return null;
+
+        Directory.CreateDirectory(tempDir);
+        var dst = Path.Combine(tempDir, "external.srt");
+        var r = await ProcessEx.CaptureAsync(_tools.Ffmpeg, new[]
+        {
+            "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", source, dst,
+        }, ct).ConfigureAwait(false);
+        return r.Code == 0 && File.Exists(dst) && new FileInfo(dst).Length > 0 ? dst : null;
+    }
+
     // ---------------- OpenCC ----------------
 
     public async Task<bool> OpenccAsync(string input, string output, CancellationToken ct)
@@ -201,6 +309,71 @@ public sealed class SrtService
 
     private static string Fmt(TimeSpan t)
         => $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00},{t.Milliseconds:000}";
+
+    /// <summary>一条要写进 ASS 的字幕：Top 为上面那部分，Bottom 为双语时的下面那部分。</summary>
+    public sealed class AssLine
+    {
+        public TimeSpan Start { get; init; }
+        public TimeSpan End { get; init; }
+        public List<string> Top { get; init; } = new();
+        public List<string> Bottom { get; init; } = new();
+    }
+
+    /// <summary>
+    /// 写出 ASS：字体/字号/颜色/描边/底部边距全部来自任务参数。
+    /// PlayRes 用 512×288（比照 SRT 默认比例），所以字号 20 在 1080p 上仍是大家熟悉的大小；
+    /// 双语时副行用内联 \fs / \c 改成更小字号与第二种颜色。
+    /// </summary>
+    public static void WriteAss(string file, List<AssLine> lines, AssStyle st, bool bilingual)
+    {
+        var sb = new StringBuilder();
+        sb.Append("[Script Info]\nScriptType: v4.00+\nPlayResX: 512\nPlayResY: 288\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n");
+        sb.Append("[V4+ Styles]\n");
+        sb.Append("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
+        sb.Append($"Style: Default,{st.Font},{st.FontSize},{ToAss(st.Primary)},{ToAss(st.Primary)},{ToAss(st.Outline)},&H80000000,0,0,0,0,100,100,0,0,1,{st.OutlineWidth},0,2,20,20,{st.MarginV},1\n");
+        sb.Append("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+
+        int secSize = Math.Max(10, st.FontSize - 3);
+        string secTag = $"{{\\fs{secSize}\\c{ToAssRaw(st.Secondary)}}}";
+
+        foreach (var e in lines)
+        {
+            var top = e.Top.Where(x => x.Length > 0).ToList();
+            var bottom = e.Bottom.Where(x => x.Length > 0).ToList();
+            if (top.Count == 0 && bottom.Count == 0) continue;
+
+            var body = string.Join("\\N", top.Select(EscapeAss));
+            if (bilingual && bottom.Count > 0)
+            {
+                var tail = string.Join("\\N", bottom.Select(EscapeAss));
+                body = body.Length > 0 ? body + "\\N" + secTag + tail : secTag + tail;
+            }
+
+            sb.Append($"Dialogue: 0,{FmtAss(e.Start)},{FmtAss(e.End)},Default,,0,0,0,,{body}\n");
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    private static string FmtAss(TimeSpan t)
+        => $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds / 10:00}";
+
+    private static string EscapeAss(string s)
+        => s.Replace("\\", "＼").Replace("{", "（").Replace("}", "）").Replace("\r", "").Replace("\n", " ");
+
+    private static string ToAss(string? hex) => "&H00" + ToAssRaw(hex);
+
+    /// <summary>#RRGGBB → BBGGRR（ASS 的 &amp;H 颜色字节序）。</summary>
+    private static string ToAssRaw(string? hex)
+    {
+        var h = (hex ?? "").Trim().TrimStart('#');
+        if (h.Length == 3) h = string.Concat(h[0], h[0], h[1], h[1], h[2], h[2]);
+        if (h.Length != 6 || !int.TryParse(h, System.Globalization.NumberStyles.HexNumber, null, out var v))
+            return "FFFFFF";
+        int r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, b = v & 0xFF;
+        return $"{b:X2}{g:X2}{r:X2}";
+    }
 
     public static void Shift(List<SrtEntry> entries, double seconds)
     {
